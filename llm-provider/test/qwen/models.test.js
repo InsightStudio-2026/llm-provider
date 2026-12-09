@@ -39,7 +39,7 @@ test('isNonChatModel: task-suffixed ids on unexpected families', () => {
 // ── Chat models must NEVER be caught ─────────────────────────────────────────
 
 test('isNonChatModel: Qwen chat families are kept', () => {
-  for (const id of ['qwen3.8-max', 'qwen3.8-max-0902', 'qwen3.8-max-2026-09-02', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-flash', 'qwen3.6-flash', 'qwen3.7-max', 'qwen3.5-plus', 'qwen3-coder-plus', 'qwen3-coder-next', 'qwen3-max']) {
+  for (const id of ['qwen4-max', 'qwen3.8-max', 'qwen3.8-max-0902', 'qwen3.8-max-2026-09-02', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-flash', 'qwen3.6-flash', 'qwen3.7-max', 'qwen3.5-plus', 'qwen3-coder-plus', 'qwen3-coder-next', 'qwen3-max']) {
     assert.equal(isNonChatModel(id), false, id);
   }
 });
@@ -61,7 +61,7 @@ test('isNonChatModel: third-party chat families are kept', () => {
 // ── supportsExplicitCache ──────────────────────────────────────────────────────
 
 test('supportsExplicitCache: documented model families', () => {
-  for (const id of ['qwen3.8-max', 'qwen3.8-max-0902', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3-coder-plus', 'qwen3-max', 'deepseek-v3.2', 'kimi-k2.6', 'glm-5.2']) {
+  for (const id of ['qwen4-max', 'qwen3.8-max', 'qwen3.8-max-0902', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3-coder-plus', 'qwen3-max', 'deepseek-v3.2', 'kimi-k2.6', 'glm-5.2']) {
     assert.equal(supportsExplicitCache(id), true, id);
   }
 });

@@ -24,7 +24,9 @@ export const QWEN_SECRET_KEY = "llmProvider.qwen.tokenPlanChina.apiKey";
 export const QWEN_MANAGE_COMMAND = "llmProvider.qwen.setApiKey";
 export const QWEN_CLEAR_COMMAND = "llmProvider.qwen.clearApiKey";
 const EFFORTS = ["none", "low", "high", "max"] as const;
-const BUDGETS: Record<string, number> = { low: 2048, high: 16384, max: 32768 };
+// qwen4-max accepts thinking budgets up to 131072 (its documented default),
+// so the xhigh tier maps there instead of the qwen3 family's 32768 cap.
+const BUDGETS: Record<string, number> = { low: 2048, high: 16384, max: 32768, xhigh: 131072 };
 
 /**
  * Notice dedupe. Copilot Chat fires the conversation title and the

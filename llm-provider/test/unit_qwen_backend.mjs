@@ -171,8 +171,23 @@ const descriptor = createQwenDescriptor(secrets);
 const defaultChannelModels = await descriptor.listModels();
 assert.deepEqual(
 	defaultChannelModels.map((model) => model.id),
-	["qwen3.8-max", "qwen3.8-flash", "qwen/default/decision-model-preview", "qwen/default/deepseek-v4.1-flash-1017"],
+	["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen/default/decision-model-preview", "qwen/default/deepseek-v4.1-flash-1017"],
 );
+// qwen4-max (2026-12 flagship): 1M pool, vision input, thinking with the
+// published low/high/xhigh grammar — "max" is not a wire tier on this family.
+{
+	const q4 = defaultChannelModels.find((model) => model.id === "qwen4-max");
+	assert.equal(q4.displayName, "qwen4-max (China Token Plan)");
+	assert.equal(q4.apiModel, "qwen4-max", "raw wire id preserved");
+	assert.equal(q4.thinking, true, "qwen4-max is a reasoning model");
+	assert.equal(q4.imageInput, true, "qwen4-max accepts image input");
+	assert.equal(q4.maxInputTokens, 991808, "1M context pool input budget");
+	assert.equal(q4.maxOutputTokens, 131072, "1M context pool output budget");
+	assert.deepEqual(q4.reasoningLevels, ["none", "low", "high", "xhigh"]);
+	assert.equal(q4.defaultReasoningLevel, "high");
+	assert.equal(descriptor.resolveReasoningEffort({ thinking: true, apiModel: "qwen4-max" }, { modelConfiguration: { reasoningEffort: "xhigh" } }), "xhigh");
+	assert.equal(descriptor.resolveReasoningEffort({ thinking: true, apiModel: "qwen4-max" }, { modelConfiguration: { reasoningEffort: "max" } }), "high", "unpublished qwen4 tier falls back to the family default");
+}
 // 2026-10-21 token-plan additions: channel-suffixed display names, capability
 // classification and the V4 window budget. Non-qwen raw ids ride the
 // qwen/default/ public namespace.
@@ -281,6 +296,16 @@ try {
 	]);
 	assert.equal(sent.length, 1, "native Qwen image input uses the existing request pipeline");
 	assert.ok(imageTurn.body.messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url" && part.image_url.url.startsWith("data:image/png;base64,"))));
+	// qwen4-max wire shape: qwen thinking dialect with the xhigh budget cap.
+	config.set("llmProvider.qwen.models", ["qwen4-max"]);
+	configChanges.fire({ affectsConfiguration: (key) => key === "llmProvider.qwen.models" });
+	const q4wire = await request(unified, "qwen4-max", { modelConfiguration: { reasoningEffort: "xhigh" } });
+	assert.equal(q4wire.body.model, "qwen4-max");
+	assert.equal(q4wire.body.enable_thinking, true);
+	assert.equal(q4wire.body.thinking_budget, 131072, "xhigh maps to qwen4-max's documented thinking budget");
+	assert.equal(q4wire.body.reasoning_effort, undefined, "qwen dialect never sends reasoning_effort");
+	config.set("llmProvider.qwen.models", ["qwen3.8-max", "qwen3.8-flash"]);
+	configChanges.fire({ affectsConfiguration: (key) => key === "llmProvider.qwen.models" });
 	const dsWire = await request(unified, "deepseek-v4-pro");
 	assert.ok(dsWire.url.startsWith("https://api.deepseek.com/"));
 	assert.equal(dsWire.headers.Authorization, "Bearer fixture-deepseek-key");

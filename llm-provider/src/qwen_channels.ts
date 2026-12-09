@@ -6,10 +6,12 @@ export const QWEN_CHANNELS = {
 	tokenPlanChina: {
 		label: "China Token Plan",
 		baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+		// qwen4-max: next-generation flagship (text + image/video understanding
+		// + thinking, 1M context), listed on the token-plan door 2026-12.
 		// decision-model-preview / deepseek-v4.1-flash-1017: Alibaba's decision
 		// model and the hosted DeepSeek V4.1 Flash snapshot, supplied by the
 		// same prepaid token-plan door (2026-10-21 catalogue addition).
-		models: ["qwen3.8-max", "qwen3.8-flash", "decision-model-preview", "deepseek-v4.1-flash-1017"],
+		models: ["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "decision-model-preview", "deepseek-v4.1-flash-1017"],
 	},
 	codingChina: {
 		label: "China Coding Plan",
@@ -24,12 +26,12 @@ export const QWEN_CHANNELS = {
 	standardChina: {
 		label: "China Standard API",
 		baseUrl: "",
-		models: ["qwen3.8-max", "qwen3.8-flash"],
+		models: ["qwen4-max", "qwen3.8-max", "qwen3.8-flash"],
 	},
 	standardIntl: {
 		label: "International Standard API",
 		baseUrl: "",
-		models: ["qwen3.8-max", "qwen3.8-flash"],
+		models: ["qwen4-max", "qwen3.8-max", "qwen3.8-flash"],
 	},
 	custom: { label: "Custom OpenAI-compatible endpoint", baseUrl: "", models: [] },
 } as const;

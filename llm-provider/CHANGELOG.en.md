@@ -2,6 +2,16 @@
 
 # Changelog
 
+## [1.5.83] - 2026-12-09
+
+### Added: Qwen backend support for the new official flagship `qwen4-max` (text generation + reasoning + vision)
+
+- **Change** (`src/qwen_channels.ts`, `src/qwen/catalog_entries.ts`, `src/qwen/effort.ts`, `src/qwen/models.ts`, `src/qwen_backend.ts`, `package.json`):
+  1. **Channel catalogues**: `qwen4-max` joins the built-in model lists of China Token Plan and the China / International Standard API doors (the legacy Coding Plan does not list it, so it is not added there); the `llmProvider.qwen.models` setting enum gains the new id.
+  2. **Capabilities & window**: per the official spec sheet the model is tagged with the 1M context pool (991,808 input / 131,072 output), image input (vision understanding) and thinking support.
+  3. **Thinking tiers**: the official `reasoning_effort` grammar is `low / high / xhigh` (default high); the picker offers `none / low / high / xhigh`, `xhigh` maps `thinking_budget` to the documented 131,072 cap, and an unpublished `max` request falls back to the family default `high`.
+  4. **Explicit cache**: the `qwen4` family joins the `cache_control` explicit-cache allowlist (the docs list both explicit and implicit cache support).
+
 ## [1.5.82] - 2026-12-05
 
 ### Fixed: Disable unconditional background subscription polling by default and add `403 TOS_VIOLATION` circuit breaker

@@ -4,6 +4,16 @@
 
 以下按版本说明新增、修复和兼容性变化。早期长篇探测过程与源码级论证保留在英文版本中，方便追溯。历史模型额度、服务行为和价格描述反映当时的验证，不代表当前服务承诺；已被后续版本更正的结论会明确注明。
 
+## [1.5.83] - 2026-12-09
+
+### 新增：Qwen 后端接入官方新旗舰 `qwen4-max`（文本生成 + 推理 + 视觉理解）
+
+- **改动**（[qwen_channels.ts](src/qwen_channels.ts)、[qwen/catalog_entries.ts](src/qwen/catalog_entries.ts)、[qwen/effort.ts](src/qwen/effort.ts)、[qwen/models.ts](src/qwen/models.ts)、[qwen_backend.ts](src/qwen_backend.ts)、[package.json](package.json)）：
+  1. **通道目录**：`qwen4-max` 加入 China Token Plan 与中/国际 Standard API 的内置模型清单（旧版 Coding Plan 官方未列该模型，不加入）；设置项 `llmProvider.qwen.models` 的枚举同步新增；
+  2. **能力与窗口**：按官方规格标注 1M 上下文池（输入 991,808 / 输出 131,072）、图像输入（视觉理解）与思考能力；
+  3. **思考档位**：官方 `reasoning_effort` 语法为 `low / high / xhigh`（默认 high），选择器提供 `none / low / high / xhigh`；`xhigh` 的 `thinking_budget` 映射到官方默认上限 131,072；未发布的 `max` 档回落到家族默认 `high`；
+  4. **显式缓存**：`qwen4` 家族加入 `cache_control` 显式缓存白名单（官方文档列明支持显式 + 隐式缓存）。
+
 ## [1.5.82] - 2026-12-05
 
 ### 修复：关闭无条件后台订阅轮询，并新增 `403 TOS_VIOLATION` 自动熔断停表

@@ -71,6 +71,7 @@ export type ExplicitCacheMode = "off" | "system" | "auto";
  * (probability-based) implicit cache.
  */
 const EXPLICIT_CACHE_PREFIXES = [
+	"qwen4",
 	"qwen3.8",
 	"qwen3.7",
 	"qwen3.6",

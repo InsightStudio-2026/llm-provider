@@ -11,6 +11,11 @@ export function effortSpec(model: QwenModel): QwenModel["thinkingEffort"] {
 	if (/^glm-/.test(id)) {
 		return { levels: ["none", "high", "max"], default: "high" };
 	}
+	// qwen4-max publishes low / high / xhigh (default high); "max" is not a
+	// wire value for this family, so it is not offered in the picker.
+	if (/^qwen4/.test(id)) {
+		return { levels: ["none", "low", "high", "xhigh"], default: "high" };
+	}
 	if (/^qwen3/.test(id)) {
 		return { levels: ["none", "low", "high", "max"], default: "high" };
 	}
