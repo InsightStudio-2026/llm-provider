@@ -1,0 +1,1602 @@
+{
+  "formatVersion": 1,
+  "archivedAt": "2026-09-09T09:00:17.057Z",
+  "reason": "用户确认当前体验正常并授权归档已完成整合的参考工程。原样保存当时工作副本，未删除文件。",
+  "mainProject": "llm-provider",
+  "runtimeVersion": "1.1.2",
+  "gitHead": "54d74299526e381d2e1351bd10072b2bd865fc80",
+  "gitWorkingTreeBefore": [
+    "M GLM-for-copilot-main/.vscodeignore",
+    " M GLM-for-copilot-main/src/auth.ts",
+    " M GLM-for-copilot-main/src/client/anthropic/convert.ts",
+    " M GLM-for-copilot-main/src/client/anthropic/index.ts",
+    " M GLM-for-copilot-main/src/client/anthropic/stream.ts",
+    " M GLM-for-copilot-main/src/client/consts.ts",
+    " M GLM-for-copilot-main/src/client/core.ts",
+    " M GLM-for-copilot-main/src/client/error/index.ts",
+    " M GLM-for-copilot-main/src/client/error/network.ts",
+    " M GLM-for-copilot-main/src/client/index.ts",
+    " M GLM-for-copilot-main/src/client/types.ts",
+    " M GLM-for-copilot-main/src/config.ts",
+    " M GLM-for-copilot-main/src/consts.ts",
+    " M GLM-for-copilot-main/src/endpoint.ts",
+    " M GLM-for-copilot-main/src/extension.ts",
+    " M GLM-for-copilot-main/src/glm-content.ts",
+    " M GLM-for-copilot-main/src/host-settings.ts",
+    " M GLM-for-copilot-main/src/i18n.ts",
+    " M GLM-for-copilot-main/src/json.ts",
+    " M GLM-for-copilot-main/src/logger.ts",
+    " M GLM-for-copilot-main/src/manager/panel.ts",
+    " M GLM-for-copilot-main/src/manager/state.ts",
+    " M GLM-for-copilot-main/src/manager/ui/html.ts",
+    " M GLM-for-copilot-main/src/manager/ui/index.ts",
+    " M GLM-for-copilot-main/src/manager/ui/script.ts",
+    " M GLM-for-copilot-main/src/manager/ui/strings.ts",
+    " M GLM-for-copilot-main/src/manager/ui/style.ts",
+    " M GLM-for-copilot-main/src/manager/ui/types.ts",
+    " M GLM-for-copilot-main/src/manager/vision.ts",
+    " M GLM-for-copilot-main/src/mcp/build.ts",
+    " M GLM-for-copilot-main/src/mcp/builtin.ts",
+    " M GLM-for-copilot-main/src/mcp/config.ts",
+    " M GLM-for-copilot-main/src/mcp/consts.ts",
+    " M GLM-for-copilot-main/src/mcp/index.ts",
+    " M GLM-for-copilot-main/src/mcp/merge.ts",
+    " M GLM-for-copilot-main/src/mcp/provider.ts",
+    " M GLM-for-copilot-main/src/mcp/resolve.ts",
+    " M GLM-for-copilot-main/src/mcp/types.ts",
+    " M GLM-for-copilot-main/src/provider/context-usage.ts",
+    " M GLM-for-copilot-main/src/provider/convert.ts",
+    " M GLM-for-copilot-main/src/provider/debug/diagnostics.ts",
+    " M GLM-for-copilot-main/src/provider/debug/dump.ts",
+    " M GLM-for-copilot-main/src/provider/debug/index.ts",
+    " M GLM-for-copilot-main/src/provider/debug/segment-trace.ts",
+    " M GLM-for-copilot-main/src/provider/index.ts",
+    " M GLM-for-copilot-main/src/provider/models.ts",
+    " M GLM-for-copilot-main/src/provider/pricing/costs.ts",
+    " M GLM-for-copilot-main/src/provider/pricing/currency.ts",
+    " M GLM-for-copilot-main/src/provider/pricing/usage.ts",
+    " M GLM-for-copilot-main/src/provider/replay/consts.ts",
+    " M GLM-for-copilot-main/src/provider/replay/index.ts",
+    " M GLM-for-copilot-main/src/provider/replay/markers.ts",
+    " M GLM-for-copilot-main/src/provider/replay/types.ts",
+    " M GLM-for-copilot-main/src/provider/request.ts",
+    " M GLM-for-copilot-main/src/provider/routing/classifier.ts",
+    " M GLM-for-copilot-main/src/provider/routing/index.ts",
+    " M GLM-for-copilot-main/src/provider/segment.ts",
+    " M GLM-for-copilot-main/src/provider/stream.ts",
+    " M GLM-for-copilot-main/src/provider/tokens.ts",
+    " M GLM-for-copilot-main/src/provider/tools/consts.ts",
+    " M GLM-for-copilot-main/src/provider/tools/flow.ts",
+    " M GLM-for-copilot-main/src/provider/tools/notices.ts",
+    " M GLM-for-copilot-main/src/provider/tools/preflight.ts",
+    " M GLM-for-copilot-main/src/provider/tools/request.ts",
+    " M GLM-for-copilot-main/src/provider/usage-status.ts",
+    " M GLM-for-copilot-main/src/provider/usage.ts",
+    " M GLM-for-copilot-main/src/provider/vision/consts.ts",
+    " M GLM-for-copilot-main/src/provider/vision/image-capable-tools.ts",
+    " M GLM-for-copilot-main/src/provider/vision/image-store.ts",
+    " M GLM-for-copilot-main/src/provider/vision/index.ts",
+    " M GLM-for-copilot-main/src/provider/vision/log.ts",
+    " M GLM-for-copilot-main/src/provider/vision/native.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/client.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/errors.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/headers.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/providers/anthropic/messages.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/providers/index.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/providers/openai/chat.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/providers/openai/responses.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/providers/types.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/providers/utils.ts",
+    " M GLM-for-copilot-main/src/provider/vision/protocols/url.ts",
+    " M GLM-for-copilot-main/src/provider/vision/resolve.ts",
+    " M GLM-for-copilot-main/src/provider/vision/service.ts",
+    " M GLM-for-copilot-main/src/provider/vision/shared/resize.ts",
+    " M GLM-for-copilot-main/src/provider/vision/sources/endpoint/config.ts",
+    " M GLM-for-copilot-main/src/provider/vision/sources/endpoint/index.ts",
+    " M GLM-for-copilot-main/src/provider/vision/sources/endpoint/test.ts",
+    " M GLM-for-copilot-main/src/provider/vision/sources/vscode/index.ts",
+    " M GLM-for-copilot-main/src/provider/vision/sources/vscode/model.ts",
+    " M GLM-for-copilot-main/src/provider/vision/types.ts",
+    " M GLM-for-copilot-main/src/provider/vision/ui/html.ts",
+    " M GLM-for-copilot-main/src/provider/vision/ui/panel.ts",
+    " M GLM-for-copilot-main/src/provider/vision/ui/script.ts",
+    " M GLM-for-copilot-main/src/provider/vision/ui/style.ts",
+    " M GLM-for-copilot-main/src/runtime/actions.ts",
+    " M GLM-for-copilot-main/src/runtime/chat-language-models.ts",
+    " M GLM-for-copilot-main/src/runtime/commands.ts",
+    " M GLM-for-copilot-main/src/runtime/diagnostics.ts",
+    " M GLM-for-copilot-main/src/runtime/index.ts",
+    " M GLM-for-copilot-main/src/runtime/lifecycle.ts",
+    " M GLM-for-copilot-main/src/runtime/mcp.ts",
+    " M GLM-for-copilot-main/src/runtime/provider.ts",
+    " M GLM-for-copilot-main/src/runtime/welcome.ts",
+    " M GLM-for-copilot-main/src/types.ts",
+    " M GLM-for-copilot-main/src/workspace.ts",
+    " M GLM-for-copilot-main/test/auth.test.ts",
+    " M GLM-for-copilot-main/test/client/anthropic/convert.test.ts",
+    " M GLM-for-copilot-main/test/client/anthropic/stream.test.ts",
+    " M GLM-for-copilot-main/test/client/error.test.ts",
+    " M GLM-for-copilot-main/test/config.test.ts",
+    " M GLM-for-copilot-main/test/endpoint.test.ts",
+    " M GLM-for-copilot-main/test/host-settings.test.ts",
+    " M GLM-for-copilot-main/test/manager/panel.test.ts",
+    " M GLM-for-copilot-main/test/manager/state.test.ts",
+    " M GLM-for-copilot-main/test/manager/ui.test.ts",
+    " M GLM-for-copilot-main/test/mcp/build.test.ts",
+    " M GLM-for-copilot-main/test/mcp/config.test.ts",
+    " M GLM-for-copilot-main/test/mcp/merge.test.ts",
+    " M GLM-for-copilot-main/test/mcp/provider.test.ts",
+    " M GLM-for-copilot-main/test/mcp/resolve.test.ts",
+    " M GLM-for-copilot-main/test/mcp/schema-sync.test.ts",
+    " M GLM-for-copilot-main/test/provider/context-usage.test.ts",
+    " M GLM-for-copilot-main/test/provider/convert.test.ts",
+    " M GLM-for-copilot-main/test/provider/debug-dump.test.ts",
+    " M GLM-for-copilot-main/test/provider/index.test.ts",
+    " M GLM-for-copilot-main/test/provider/models.test.ts",
+    " M GLM-for-copilot-main/test/provider/pricing/usage.test.ts",
+    " M GLM-for-copilot-main/test/provider/replay.test.ts",
+    " M GLM-for-copilot-main/test/provider/request.test.ts",
+    " M GLM-for-copilot-main/test/provider/routing.test.ts",
+    " M GLM-for-copilot-main/test/provider/segment-trace.test.ts",
+    " M GLM-for-copilot-main/test/provider/segment.test.ts",
+    " M GLM-for-copilot-main/test/provider/stream.test.ts",
+    " M GLM-for-copilot-main/test/provider/tools.test.ts",
+    " M GLM-for-copilot-main/test/provider/usage-status.test.ts",
+    " M GLM-for-copilot-main/test/provider/usage.test.ts",
+    " M GLM-for-copilot-main/test/provider/vision.resolve.test.ts",
+    " M GLM-for-copilot-main/test/provider/vision.service.test.ts",
+    " M GLM-for-copilot-main/test/provider/vision/consts.test.ts",
+    " M GLM-for-copilot-main/test/provider/vision/image-capable-tools.test.ts",
+    " M GLM-for-copilot-main/test/provider/vision/image-store.test.ts",
+    " M GLM-for-copilot-main/test/provider/vision/resolve.mcp.test.ts",
+    " M GLM-for-copilot-main/test/runtime/commands.test.ts",
+    " M GLM-for-copilot-main/test/support/vscode.mock.ts",
+    " M GLM-for-copilot-main/test/workspace.test.ts",
+    " M GLM-for-copilot-main/vite.config.mts",
+    "?? GLM-for-copilot-main/scripts/",
+    "?? qwen/.vscodeignore"
+  ],
+  "fullInventoryEvidence": "artifacts/acceptance/reference-archive-20260909",
+  "references": [
+    {
+      "originalPath": "qwen",
+      "archivePath": "archives/reference-sources/2026-09-09/qwen",
+      "version": "0.7.6",
+      "files": 12760,
+      "bytes": 102914415,
+      "links": 0,
+      "sourceFiles": 30,
+      "treeSha256": "7594a0f9aa33c65ab5e555f6dc77a422a96dad082f3bb26d4299e7f1856a79a4",
+      "verifiedIdentical": true,
+      "sourceInventory": [
+        {
+          "path": ".gitignore",
+          "kind": "file",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "generated": false
+        },
+        {
+          "path": ".vscodeignore",
+          "kind": "file",
+          "bytes": 243,
+          "sha256": "a20e49129a0dd79418b76ac2ed90bf04e5e0b81c0bc44243d2eef0ce931caced",
+          "generated": false
+        },
+        {
+          "path": "CHANGELOG.md",
+          "kind": "file",
+          "bytes": 34213,
+          "sha256": "4d5e86fe6c6729131cc88416c2ddde488104992d7bddd12ab011a6a7b3074078",
+          "generated": false
+        },
+        {
+          "path": "FIXES.md",
+          "kind": "file",
+          "bytes": 5253,
+          "sha256": "31de6ee34f8f3438e3c830b79fb6a0ca5319331cfb4ab5e8aaf055da7eefb8ff",
+          "generated": false
+        },
+        {
+          "path": "LICENSE",
+          "kind": "file",
+          "bytes": 1091,
+          "sha256": "35b097bad6d46a869fd642aa2e58bdf2ee612b158478ce6915fa744398acad8d",
+          "generated": false
+        },
+        {
+          "path": "README.md",
+          "kind": "file",
+          "bytes": 36185,
+          "sha256": "846f1232156fda400487e4408816ebc7d983fd4c3a67f570f110fe1973e91ae1",
+          "generated": false
+        },
+        {
+          "path": "docs/cache-hit-rate-investigation.md",
+          "kind": "file",
+          "bytes": 8899,
+          "sha256": "37b10beac9783647638410681e23d397c119a929454d8419d55e4303f6c34ec0",
+          "generated": false
+        },
+        {
+          "path": "docs/responses api.md",
+          "kind": "file",
+          "bytes": 92561,
+          "sha256": "7bd962af769371339a086c183dde2fbed0b6ba94ad9a71c9789fa1c36fa91f57",
+          "generated": false
+        },
+        {
+          "path": "docs/vscode-copilot-architecture-guide.md",
+          "kind": "file",
+          "bytes": 13772,
+          "sha256": "fc9b7b8c68a747ed442021b489eeb0fe557e1036b313deaa31f3ef5bdbe25216",
+          "generated": false
+        },
+        {
+          "path": "icon.png",
+          "kind": "file",
+          "bytes": 2116,
+          "sha256": "d9f18f41bc8f551f086c1599df16f938fc4453075739c65357966af3fb209b3e",
+          "generated": false
+        },
+        {
+          "path": "l10n/bundle.l10n.json",
+          "kind": "file",
+          "bytes": 6896,
+          "sha256": "1824564b1a3f0c09804dfe84973ab7f8143e9f39b5bc7196f57fca672a2af527",
+          "generated": false
+        },
+        {
+          "path": "l10n/bundle.l10n.zh-cn.json",
+          "kind": "file",
+          "bytes": 7043,
+          "sha256": "aeb42471d79233aa6740c811baa78766d1c85545027d4aa15947f640814d82f0",
+          "generated": false
+        },
+        {
+          "path": "package-lock.json",
+          "kind": "file",
+          "bytes": 152579,
+          "sha256": "95528efd643035ea5ec2c024328f6a5778061c55cdd2fdc422d6f29cce8aa64b",
+          "generated": false
+        },
+        {
+          "path": "package.json",
+          "kind": "file",
+          "bytes": 15625,
+          "sha256": "5064da903929e3a7b951c158808fdcdb5f4843234482b9cf35ff0952f5b6a24d",
+          "generated": false
+        },
+        {
+          "path": "package.nls.json",
+          "kind": "file",
+          "bytes": 13801,
+          "sha256": "03d69f26d7c2696dce5500da1fad027375849fb309752ed6a66a9aca2226cbeb",
+          "generated": false
+        },
+        {
+          "path": "package.nls.zh-cn.json",
+          "kind": "file",
+          "bytes": 13401,
+          "sha256": "4442b71d9a13971e536f29657e1fbce8bd005e5e19137a38850a9472ad895d6d",
+          "generated": false
+        },
+        {
+          "path": "prepare-for-github.sh",
+          "kind": "file",
+          "bytes": 1048,
+          "sha256": "73ea79206bcf1048c196329e6bede457c15f599db33d8a3156227eb470d8dca5",
+          "generated": false
+        },
+        {
+          "path": "src/balance.ts",
+          "kind": "file",
+          "bytes": 4033,
+          "sha256": "a21078eb8d2bc03e1eae6a1bbfadd29fe20e0649cb60862fd1a2f8d1151747b0",
+          "generated": false
+        },
+        {
+          "path": "src/extension.ts",
+          "kind": "file",
+          "bytes": 57658,
+          "sha256": "ac02a4ec79f1fdd0d5d92b53d40506759b7dbb57537e4d1ce7e4f527ff80deaa",
+          "generated": false
+        },
+        {
+          "path": "src/models.ts",
+          "kind": "file",
+          "bytes": 8156,
+          "sha256": "2c317b75cff1bf95d51d391f78b30def91778a379d1d67a693d17af8e72b54d7",
+          "generated": false
+        },
+        {
+          "path": "src/participant.ts",
+          "kind": "file",
+          "bytes": 5793,
+          "sha256": "d7906c3bf0e9cfc3e6f02ca264bd11f1cc63fa1ae9dc50943a38e3dcb796429b",
+          "generated": false
+        },
+        {
+          "path": "src/provider.ts",
+          "kind": "file",
+          "bytes": 69580,
+          "sha256": "4054c740f1b0b145fe72c6b324c0199927499ec7f6982345d9b492ef939b82d7",
+          "generated": false
+        },
+        {
+          "path": "src/secrets.ts",
+          "kind": "file",
+          "bytes": 1916,
+          "sha256": "8775b22be3c1c3e91f26d9778ee584b44c69bc7f98861645907a7ec87f9f3288",
+          "generated": false
+        },
+        {
+          "path": "src/sse.ts",
+          "kind": "file",
+          "bytes": 2798,
+          "sha256": "a08bbbcaaa6ed5bc78de08a6f40c305b4458df52ef8225f09757aa4559c8c781",
+          "generated": false
+        },
+        {
+          "path": "src/tokens.ts",
+          "kind": "file",
+          "bytes": 2065,
+          "sha256": "3a098cef21415f582d192c31dc7d5a4de125d26418109ab347aa69005a8841d8",
+          "generated": false
+        },
+        {
+          "path": "src/usage.ts",
+          "kind": "file",
+          "bytes": 2281,
+          "sha256": "3d5e176c68d55077899844aef1461f82e531b87c633e73b0241cd6f14f7a8ffc",
+          "generated": false
+        },
+        {
+          "path": "test/models.test.js",
+          "kind": "file",
+          "bytes": 7658,
+          "sha256": "bc117aea07328c3b8f5229d2aac4f03c89678658efbb69b190256d8dc00e1c44",
+          "generated": false
+        },
+        {
+          "path": "test/sse.test.js",
+          "kind": "file",
+          "bytes": 3123,
+          "sha256": "e13a07f09d050fb4089406fabd4b0eead96042c03051dcc1081125158b39d477",
+          "generated": false
+        },
+        {
+          "path": "test/tokens.test.js",
+          "kind": "file",
+          "bytes": 1683,
+          "sha256": "a306971a81ba4c4e325cf609f8d29939b319ceffe697d1a2d7500a6b6282ecb4",
+          "generated": false
+        },
+        {
+          "path": "tsconfig.json",
+          "kind": "file",
+          "bytes": 412,
+          "sha256": "0bb6b1e1c8c499fcef322dfde91e6f451835edbbc2c93bcceb6edb0aab6c509d",
+          "generated": false
+        }
+      ]
+    },
+    {
+      "originalPath": "GLM-for-copilot-main",
+      "archivePath": "archives/reference-sources/2026-09-09/GLM-for-copilot-main",
+      "version": "0.13.1",
+      "files": 15696,
+      "bytes": 255267991,
+      "links": 938,
+      "sourceFiles": 172,
+      "treeSha256": "cd28f5b67a610fd297ab45b6321b3f74610d5bc863797cd614af886fe813925d",
+      "verifiedIdentical": true,
+      "sourceInventory": [
+        {
+          "path": ".nvmrc",
+          "kind": "file",
+          "bytes": 9,
+          "sha256": "d3108d46eabc5183767e1cf6061352c3a763c2957fca66bc9078932645f0c8d2",
+          "generated": false
+        },
+        {
+          "path": ".vscodeignore",
+          "kind": "file",
+          "bytes": 380,
+          "sha256": "4da466ed735a2bcbd95253f4804c3b4830bf28fe40d9c113c633ad8fcf57e60c",
+          "generated": false
+        },
+        {
+          "path": "CHANGELOG.md",
+          "kind": "file",
+          "bytes": 24833,
+          "sha256": "d76bb9fb7ae02b788ecb51eae88d029b0efbda356369915eecc7714ee6655292",
+          "generated": false
+        },
+        {
+          "path": "LICENSE",
+          "kind": "file",
+          "bytes": 1088,
+          "sha256": "f8d520765024fdf289aa89d898799ea3354895c45d56adc7420c2caf3871c4d0",
+          "generated": false
+        },
+        {
+          "path": "README.md",
+          "kind": "file",
+          "bytes": 23270,
+          "sha256": "048efa1946f8484db7e331b69686d5019e8fa8563d56ac30672f341dfbb3a377",
+          "generated": false
+        },
+        {
+          "path": "README.zh-cn.md",
+          "kind": "file",
+          "bytes": 21636,
+          "sha256": "3fb853cdbf16c1e7ebf59213828b4ed062fcaa7b1297b558f46a450b4bddeeef",
+          "generated": false
+        },
+        {
+          "path": "docs/team-mode-plan.zh.md",
+          "kind": "file",
+          "bytes": 15813,
+          "sha256": "add8c97e8f551feb2c3e37ea326135ce3ce022f3458bd7860f821aa82a5f255b",
+          "generated": false
+        },
+        {
+          "path": "package.json",
+          "kind": "file",
+          "bytes": 28815,
+          "sha256": "bb63992ca596fdc1b80999d11ef50b2b591a9eac41fc0e4ad85f29d782b8f5bb",
+          "generated": false
+        },
+        {
+          "path": "package.nls.json",
+          "kind": "file",
+          "bytes": 17105,
+          "sha256": "6281002e4c58f6c6478768b74a7eb0a5e4437bb55fb8b91aa9883a3c08b25766",
+          "generated": false
+        },
+        {
+          "path": "package.nls.zh-cn.json",
+          "kind": "file",
+          "bytes": 16488,
+          "sha256": "d45e2fab8ed6a0dee2d1ed086b6ff7e8f927969cc67d36304ea1831d2ba778e0",
+          "generated": false
+        },
+        {
+          "path": "pnpm-lock.yaml",
+          "kind": "file",
+          "bytes": 160906,
+          "sha256": "0ece4140705c00c53be19a15b9c79aafb733dce194fee09170535230c3e5f9e3",
+          "generated": false
+        },
+        {
+          "path": "pnpm-workspace.yaml",
+          "kind": "file",
+          "bytes": 102,
+          "sha256": "d999276a90ec5abc55e10f946ba274e74c61b6cbf13304517235816d4ebd22ac",
+          "generated": false
+        },
+        {
+          "path": "resources/icon.png",
+          "kind": "file",
+          "bytes": 60798,
+          "sha256": "703ef3752d59e8422e6724127952104cb4b6cd001954d25783ac21dc3cde5f8c",
+          "generated": false
+        },
+        {
+          "path": "resources/icon.svg",
+          "kind": "file",
+          "bytes": 3569,
+          "sha256": "d1dbad89751702fb057a9a8b9806d3b970aa7a5bae7dee836c1862072b4a2391",
+          "generated": false
+        },
+        {
+          "path": "resources/screenshots/01-picker.png",
+          "kind": "file",
+          "bytes": 303328,
+          "sha256": "7a9e0b0d55f7e543864a18afd52aec42dd1937be2186e26c98c4303645b6788f",
+          "generated": false
+        },
+        {
+          "path": "resources/screenshots/03-vision.png",
+          "kind": "file",
+          "bytes": 240927,
+          "sha256": "f2ab9e1294b5058da3dad3ddc33fb1c136a9590cd354dfff484438565e18cd2e",
+          "generated": false
+        },
+        {
+          "path": "resources/screenshots/04-agent.png",
+          "kind": "file",
+          "bytes": 160156,
+          "sha256": "6a76128539b46106a3a903e09ea6c1f74ed90b97a945119047f049ae16552dc9",
+          "generated": false
+        },
+        {
+          "path": "resources/walkthrough/advanced-settings.md",
+          "kind": "file",
+          "bytes": 2843,
+          "sha256": "96bc8798bfecf75afb9fae5cadc52e6218652fa7c6d72c9c70faf77e542a447d",
+          "generated": false
+        },
+        {
+          "path": "resources/walkthrough/advanced-settings.nls.zh-cn.md",
+          "kind": "file",
+          "bytes": 2747,
+          "sha256": "da4cb279344d73655d4fb36b3a10f0ed5af112d65f279e9617a3fd434bf86965",
+          "generated": false
+        },
+        {
+          "path": "resources/walkthrough/set-api-key.md",
+          "kind": "file",
+          "bytes": 986,
+          "sha256": "e9c449eae5a872f11361fae94a79c2b25eb2d6f6f498020259aa6950bd03bcac",
+          "generated": false
+        },
+        {
+          "path": "resources/walkthrough/set-api-key.nls.zh-cn.md",
+          "kind": "file",
+          "bytes": 940,
+          "sha256": "7c20a7a8c7796160dced05db693bdd928081daf578e197add1be958c40ea0c9f",
+          "generated": false
+        },
+        {
+          "path": "resources/walkthrough/show-models.md",
+          "kind": "file",
+          "bytes": 511,
+          "sha256": "1c3b40b44e83dded6c5f4dce881fc6afc56ff67cd19b2146af9cb5e62e054467",
+          "generated": false
+        },
+        {
+          "path": "resources/walkthrough/show-models.nls.zh-cn.md",
+          "kind": "file",
+          "bytes": 483,
+          "sha256": "485db507d5ae7d66b130d9d22db5678f556a4358bb24159e703d77a7e70e2a4d",
+          "generated": false
+        },
+        {
+          "path": "scripts/prepare-marketplace-readme.mjs",
+          "kind": "file",
+          "bytes": 411,
+          "sha256": "48e5ef545d9f52299baed8eabfaadd3d9c007f60d1d714206cbb816995574552",
+          "generated": false
+        },
+        {
+          "path": "src/auth.ts",
+          "kind": "file",
+          "bytes": 6064,
+          "sha256": "0c62b317b0435de6434605df3c688a24c92dcb23a499c3779ecf3ee780908e31",
+          "generated": false
+        },
+        {
+          "path": "src/client/anthropic/convert.ts",
+          "kind": "file",
+          "bytes": 8576,
+          "sha256": "f50d3d358623889c63f654debdcc8385d012ce9e10ea89f35b74297eaddadc81",
+          "generated": false
+        },
+        {
+          "path": "src/client/anthropic/index.ts",
+          "kind": "file",
+          "bytes": 155,
+          "sha256": "dde496607391a8d7c170f70deba5a513f2eddd4090ce64457f04d2012813a698",
+          "generated": false
+        },
+        {
+          "path": "src/client/anthropic/stream.ts",
+          "kind": "file",
+          "bytes": 14128,
+          "sha256": "bb4aa736fcec1d3f831a767025dad65f703eca6d4054023064b018506746bcec",
+          "generated": false
+        },
+        {
+          "path": "src/client/consts.ts",
+          "kind": "file",
+          "bytes": 7071,
+          "sha256": "08ea0d6f4edce1b1d8e8038c85d381a9f78b3508ebebdb5186f5bc11fb945067",
+          "generated": false
+        },
+        {
+          "path": "src/client/core.ts",
+          "kind": "file",
+          "bytes": 10306,
+          "sha256": "fc26df1bb94fda94b929cd66df408e369f14c449843d11abd89dd85814b581c7",
+          "generated": false
+        },
+        {
+          "path": "src/client/error/index.ts",
+          "kind": "file",
+          "bytes": 17380,
+          "sha256": "b1a57e8df77a34ea6325767aa2f2a5495fe31c8502b644121ed34b661945e00e",
+          "generated": false
+        },
+        {
+          "path": "src/client/error/network.ts",
+          "kind": "file",
+          "bytes": 3667,
+          "sha256": "2b5b6cb1005c37ea62d0c792280894c501776299162b441ee7d3fd3bd05e70b6",
+          "generated": false
+        },
+        {
+          "path": "src/client/index.ts",
+          "kind": "file",
+          "bytes": 236,
+          "sha256": "06283ed136870f3809008101858b7cadd2b88becb2141f8af306ed51cf10b78c",
+          "generated": false
+        },
+        {
+          "path": "src/client/types.ts",
+          "kind": "file",
+          "bytes": 725,
+          "sha256": "14229496c862222d87e5d3fc4f12764b09d391f40924770425c089de9d231f82",
+          "generated": false
+        },
+        {
+          "path": "src/config.ts",
+          "kind": "file",
+          "bytes": 41706,
+          "sha256": "9d273e549adf2a366c1557e8b1787a12adb6cf65ffe1271cd1f2c788883f199f",
+          "generated": false
+        },
+        {
+          "path": "src/consts.ts",
+          "kind": "file",
+          "bytes": 5134,
+          "sha256": "ca9b6c0aa84acd5e4cd70054dd5885e96e5853040870f57ae07506d28687f780",
+          "generated": false
+        },
+        {
+          "path": "src/endpoint.ts",
+          "kind": "file",
+          "bytes": 7218,
+          "sha256": "bfee67a660711201bea2ccd0520dbe428356c747531d35656911f9c6e4b9c922",
+          "generated": false
+        },
+        {
+          "path": "src/extension.ts",
+          "kind": "file",
+          "bytes": 50,
+          "sha256": "ed96975b519ca611f252e7eeac779ea64e37d7da05fd4db0eeba67034887a590",
+          "generated": false
+        },
+        {
+          "path": "src/glm-content.ts",
+          "kind": "file",
+          "bytes": 1647,
+          "sha256": "88ac07793ede39b4ebdd0eedc3678185207a974b47ec3dffffc0d7ad650f3c59",
+          "generated": false
+        },
+        {
+          "path": "src/host-settings.ts",
+          "kind": "file",
+          "bytes": 1606,
+          "sha256": "66498b287504a20e27d70c8de153aa7df1208420f046507b9fc6d5ddb6b513a0",
+          "generated": false
+        },
+        {
+          "path": "src/i18n.ts",
+          "kind": "file",
+          "bytes": 65935,
+          "sha256": "97738ca4f031600d33d60e56b1c0859c71b73f4c14a7417ce953a3e166939ac1",
+          "generated": false
+        },
+        {
+          "path": "src/json.ts",
+          "kind": "file",
+          "bytes": 876,
+          "sha256": "d0006931e56fe6a0e35f99fe0c557398fb31ddbc4b27e15c8f0ee42dbf4a53ce",
+          "generated": false
+        },
+        {
+          "path": "src/logger.ts",
+          "kind": "file",
+          "bytes": 931,
+          "sha256": "d7aa4d7bd9fd352b2f20209f801db668f4ed8c56ceb6cc189a2aa60cb2857c83",
+          "generated": false
+        },
+        {
+          "path": "src/manager/panel.ts",
+          "kind": "file",
+          "bytes": 17932,
+          "sha256": "d456a63fe072bb5cf88b902f2d0765e0b3ca52b49ec46cb3be328b79e91b747c",
+          "generated": false
+        },
+        {
+          "path": "src/manager/state.ts",
+          "kind": "file",
+          "bytes": 23088,
+          "sha256": "c40076476d1bac7620dfc9486aa95eb578e6fe9772c4f02937e39edf7f475b53",
+          "generated": false
+        },
+        {
+          "path": "src/manager/ui/html.ts",
+          "kind": "file",
+          "bytes": 3629,
+          "sha256": "7cd46d93029a20ca51cfb018f2638032b36c6f3b848f94d8fa0adb7b4567aa89",
+          "generated": false
+        },
+        {
+          "path": "src/manager/ui/index.ts",
+          "kind": "file",
+          "bytes": 958,
+          "sha256": "82c4ef666e6fe3d46aee18ea87537b974dabd8848510049a230ee11937748a59",
+          "generated": false
+        },
+        {
+          "path": "src/manager/ui/script.ts",
+          "kind": "file",
+          "bytes": 37204,
+          "sha256": "a5d7a28c0ab71b1bfb5416772957b44ed80ba63479b95b19252d5f4754781701",
+          "generated": false
+        },
+        {
+          "path": "src/manager/ui/strings.ts",
+          "kind": "file",
+          "bytes": 6797,
+          "sha256": "d1cc1ee5ab6b77cfe6e91c045805237045af6524d89c2be21ce303b8bcd6e0fe",
+          "generated": false
+        },
+        {
+          "path": "src/manager/ui/style.ts",
+          "kind": "file",
+          "bytes": 19271,
+          "sha256": "65c50e8d5e50e4969fe15135f26c1d798d2c1b25026f371e9b3d4a55a586107c",
+          "generated": false
+        },
+        {
+          "path": "src/manager/ui/types.ts",
+          "kind": "file",
+          "bytes": 7442,
+          "sha256": "65e665920d20ab32fbda9e7624aa168006ed1f8b19d0c486bae9ec88a2f601c3",
+          "generated": false
+        },
+        {
+          "path": "src/manager/vision.ts",
+          "kind": "file",
+          "bytes": 5141,
+          "sha256": "cc2b60c86a30c78c147b98efaa414f1c8efa1478f362c7eea7e5df65ff8fdb09",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/build.ts",
+          "kind": "file",
+          "bytes": 7604,
+          "sha256": "93dd78428aecbbdfaa0f15aacbe605358a91820cbd8c82ce40d7a483f632ed03",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/builtin.ts",
+          "kind": "file",
+          "bytes": 2801,
+          "sha256": "64892122e3827da56b4271ca04bc286db7c5b1347a4de88191c0e5383133ace5",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/config.ts",
+          "kind": "file",
+          "bytes": 11134,
+          "sha256": "1644c67e8f24b27f3db8abeb0d779db85887367da7ba41441656f65f2dadf489",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/consts.ts",
+          "kind": "file",
+          "bytes": 1791,
+          "sha256": "fdc3030dbee5335a2260020e10919562e3beea9948957b28abf83be2e5cc311f",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/index.ts",
+          "kind": "file",
+          "bytes": 456,
+          "sha256": "77e54c7b9fc98deb0343a93c83b974ab564a9a6b8032096956568a834e5c046c",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/merge.ts",
+          "kind": "file",
+          "bytes": 8065,
+          "sha256": "07363a236bcd99cd21fdb523f88d4f98d5e6e29d6277d3282ad3637afedbc83b",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/provider.ts",
+          "kind": "file",
+          "bytes": 4268,
+          "sha256": "559ff0ce1aff2058ad04bdb65b9cb25adf3bba5ec8d7f6f8d3d0716a6c8406f7",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/resolve.ts",
+          "kind": "file",
+          "bytes": 3820,
+          "sha256": "c7dde22c9813bca65a20e0d588c54c5c5a76e1bc8e5865757ba887e02de6492b",
+          "generated": false
+        },
+        {
+          "path": "src/mcp/types.ts",
+          "kind": "file",
+          "bytes": 4807,
+          "sha256": "38aa525f2f7bd6a63db9744a843e060c76544c44dacdc4994eef86561c85a7d9",
+          "generated": false
+        },
+        {
+          "path": "src/provider/context-usage.ts",
+          "kind": "file",
+          "bytes": 3264,
+          "sha256": "68c0405b3d2885b46f805f777122a9f83e18fbe9fbae6b9ab027fde6c030e1fc",
+          "generated": false
+        },
+        {
+          "path": "src/provider/convert.ts",
+          "kind": "file",
+          "bytes": 6443,
+          "sha256": "6b722730dab5c534ef9cb892ce6d09fdee62dc491913e82af86996d4ca0e4ab9",
+          "generated": false
+        },
+        {
+          "path": "src/provider/debug/diagnostics.ts",
+          "kind": "file",
+          "bytes": 72351,
+          "sha256": "607605ab5535f258593574caf2930067c9eb0704ba2acae1b53ab3db010488b7",
+          "generated": false
+        },
+        {
+          "path": "src/provider/debug/dump.ts",
+          "kind": "file",
+          "bytes": 38784,
+          "sha256": "bf79a3bb20cbd1c57c55df51fcb6e02b101487921cdcc5711e24bd20e9a36be0",
+          "generated": false
+        },
+        {
+          "path": "src/provider/debug/index.ts",
+          "kind": "file",
+          "bytes": 499,
+          "sha256": "4742a9dd1b50b1a6e716e2eab3c3196e826449c118b694c56482d23912aa91c1",
+          "generated": false
+        },
+        {
+          "path": "src/provider/debug/segment-trace.ts",
+          "kind": "file",
+          "bytes": 1012,
+          "sha256": "c79d8776cbf93ee4e9f8dab1d77f3126d02ec519ada3b6cb2c531f0328716aa3",
+          "generated": false
+        },
+        {
+          "path": "src/provider/index.ts",
+          "kind": "file",
+          "bytes": 19188,
+          "sha256": "7207457344b642a8a0070c9d44063d432ab45ef8b58eea3a6bc707a53797f43d",
+          "generated": false
+        },
+        {
+          "path": "src/provider/models.ts",
+          "kind": "file",
+          "bytes": 5190,
+          "sha256": "19ae8673725c52aa44e2cf188788109b92e9460ba7ed514c7fef26d1da450420",
+          "generated": false
+        },
+        {
+          "path": "src/provider/pricing/costs.ts",
+          "kind": "file",
+          "bytes": 1268,
+          "sha256": "1cfed7454cab05f49a3b46a3da154fb7950f8be951bcb980c70560201be9ee91",
+          "generated": false
+        },
+        {
+          "path": "src/provider/pricing/currency.ts",
+          "kind": "file",
+          "bytes": 658,
+          "sha256": "dd2f9e53032e69d569de8122d142dc0a3a13ceef94603caaf24291e89c6251e2",
+          "generated": false
+        },
+        {
+          "path": "src/provider/pricing/usage.ts",
+          "kind": "file",
+          "bytes": 4026,
+          "sha256": "abb84e609c6c8dc201735abc506a5ccdd4c06539b8162ef83e4aecdd6e1970b7",
+          "generated": false
+        },
+        {
+          "path": "src/provider/replay/consts.ts",
+          "kind": "file",
+          "bytes": 475,
+          "sha256": "1a1d0ec76aabb5cd062c59d843b2e5124a69e1583abdcb766be7819045689b71",
+          "generated": false
+        },
+        {
+          "path": "src/provider/replay/index.ts",
+          "kind": "file",
+          "bytes": 441,
+          "sha256": "400aa9d36cdd0d1cb66ca8a2bf574e1fc569688c52fe7c59b957e61195fea0ff",
+          "generated": false
+        },
+        {
+          "path": "src/provider/replay/markers.ts",
+          "kind": "file",
+          "bytes": 7121,
+          "sha256": "6eb404d6e981c3c8b3f52e4947fe287636adc836731d83d8acdda53d8a4832d6",
+          "generated": false
+        },
+        {
+          "path": "src/provider/replay/types.ts",
+          "kind": "file",
+          "bytes": 1564,
+          "sha256": "5b5f781c90a35b5b2899b3f011a1fc2e298349e3b0b7a79f4289bd68edd5939a",
+          "generated": false
+        },
+        {
+          "path": "src/provider/request.ts",
+          "kind": "file",
+          "bytes": 19000,
+          "sha256": "5d6a3ae9b583a0501e80d9ef274b8352d20440bc40f3930c4a54db17ccf05b30",
+          "generated": false
+        },
+        {
+          "path": "src/provider/routing/classifier.ts",
+          "kind": "file",
+          "bytes": 6009,
+          "sha256": "feac36a1516f0125fd70d93ab6c80b9f6128b022e14f92291a60f979d50a8e69",
+          "generated": false
+        },
+        {
+          "path": "src/provider/routing/index.ts",
+          "kind": "file",
+          "bytes": 167,
+          "sha256": "56f629ce209c2d1eae67fad6464f6f8ad4181a4365b262528319070ef30e3d2a",
+          "generated": false
+        },
+        {
+          "path": "src/provider/segment.ts",
+          "kind": "file",
+          "bytes": 2230,
+          "sha256": "aa2ee308144c46673b2250cc7e2d2a933b31c16bc107a1ef49359b904bb2c849",
+          "generated": false
+        },
+        {
+          "path": "src/provider/stream.ts",
+          "kind": "file",
+          "bytes": 21481,
+          "sha256": "b35ff93900babb9f69ebd6773b81b61d372a1b1c1e7abfb236a282a93cb596f5",
+          "generated": false
+        },
+        {
+          "path": "src/provider/tokens.ts",
+          "kind": "file",
+          "bytes": 3943,
+          "sha256": "2ef9220cd61623c430d3c914cc96731cd3415f1cb4aba89ebf58cd5d41b4b4d4",
+          "generated": false
+        },
+        {
+          "path": "src/provider/tools/consts.ts",
+          "kind": "file",
+          "bytes": 634,
+          "sha256": "d29b9a4717f6774d6c849abeb4790f75f2e499ac025b18124f2e1fd0e054ee2d",
+          "generated": false
+        },
+        {
+          "path": "src/provider/tools/flow.ts",
+          "kind": "file",
+          "bytes": 3081,
+          "sha256": "7c8b9ed1e845943703f64df663554c45faf8e4828a99dc1dd5858cc6e267d2d5",
+          "generated": false
+        },
+        {
+          "path": "src/provider/tools/notices.ts",
+          "kind": "file",
+          "bytes": 4804,
+          "sha256": "c0c4966c45ff3569c79a627df0803a2eb85cff1e6c1d12d46b7d52da3f63eced",
+          "generated": false
+        },
+        {
+          "path": "src/provider/tools/preflight.ts",
+          "kind": "file",
+          "bytes": 4916,
+          "sha256": "e06db779d80ef4a0b27ddfd5c9ccb5db4ed06f3981c1af578d6bd12b79e99fa0",
+          "generated": false
+        },
+        {
+          "path": "src/provider/tools/request.ts",
+          "kind": "file",
+          "bytes": 1284,
+          "sha256": "f794b6b199ae9126ee92ff0c57f977ffefd6279e4dd312f75f07ad8b13ee411d",
+          "generated": false
+        },
+        {
+          "path": "src/provider/usage-status.ts",
+          "kind": "file",
+          "bytes": 13833,
+          "sha256": "c48f824d8efbcce0297dc59822c430c5897fb43926ffbefeee75a01346744639",
+          "generated": false
+        },
+        {
+          "path": "src/provider/usage.ts",
+          "kind": "file",
+          "bytes": 9057,
+          "sha256": "346a12de349c864436705e23289aeb2c2b59b7b654e9f746234836ddb321b494",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/consts.ts",
+          "kind": "file",
+          "bytes": 3712,
+          "sha256": "defa61a55916447e3233ddc35f11a3171269350f7ccc43c0b664b73157664f05",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/image-capable-tools.ts",
+          "kind": "file",
+          "bytes": 5773,
+          "sha256": "0d52dc2110d3b81152995cb317011a32610dc15ba6aafbc6f9881047699f6633",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/image-store.ts",
+          "kind": "file",
+          "bytes": 13818,
+          "sha256": "c89f702a529d4d9e9627e5a6469abef3eeb875d6f7af81ac2461773799da4225",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/index.ts",
+          "kind": "file",
+          "bytes": 266,
+          "sha256": "38dce813817b050880a1c54e704cc83ede5e559efc2b5289b2b830482e09c6bd",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/log.ts",
+          "kind": "file",
+          "bytes": 3688,
+          "sha256": "b11f225216a03e93aa70bacdcbb2c2fc1fe52aa6512008c1084b478cade169ca",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/native.ts",
+          "kind": "file",
+          "bytes": 4450,
+          "sha256": "0422835ba669c80a575c8981ec73da2039b7df9abc8ff12c052b130790e66337",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/client.ts",
+          "kind": "file",
+          "bytes": 5958,
+          "sha256": "04983301eee395cb38fd7b6f52b9cf4111823a153c850943bbd825ecfd2dfea6",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/errors.ts",
+          "kind": "file",
+          "bytes": 11349,
+          "sha256": "3def5cf53577068861361d2ca1aee03b197a1d01e33086de042dae87ad177e7e",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/headers.ts",
+          "kind": "file",
+          "bytes": 2497,
+          "sha256": "afc0122f422ac65a99cfec797d6a660829b5e5648002ff081557658f23c21929",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/providers/anthropic/messages.ts",
+          "kind": "file",
+          "bytes": 1567,
+          "sha256": "9eeb3bd85d2d580d77bf1837080be48861c61d3ee03478fcfbaf033e9c07a698",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/providers/index.ts",
+          "kind": "file",
+          "bytes": 561,
+          "sha256": "540f4cab71fd7f3f1697d29006d26d722000fe3b16bafa075a6e3552ae54cf83",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/providers/openai/chat.ts",
+          "kind": "file",
+          "bytes": 2061,
+          "sha256": "3498bc68bffad4b9a1d0b7c416e039014550706e82747a961ea40000f65406f9",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/providers/openai/responses.ts",
+          "kind": "file",
+          "bytes": 2396,
+          "sha256": "c607e6d0764ad1e8a545d80663d1ce36a7a029b7865f5fcefdfb9892c0178029",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/providers/types.ts",
+          "kind": "file",
+          "bytes": 247,
+          "sha256": "3fd89f237ddca5a539d62182feb44d92a77c0b9580a96850f160be02306fca04",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/providers/utils.ts",
+          "kind": "file",
+          "bytes": 383,
+          "sha256": "0bd2995bf681d4e13fe5f0b93b341b22681a510e16c2004dab3f1d8ebc40ba48",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/protocols/url.ts",
+          "kind": "file",
+          "bytes": 760,
+          "sha256": "fc6877ac11e90c5b695b2f182f9af86f2b8ec26df425f3026e2f5965be969a9f",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/resolve.ts",
+          "kind": "file",
+          "bytes": 16522,
+          "sha256": "7ed7e7b47c5a2075f159f0fbf0db358b1c94eb9d2a07fe0eb5518fad1f6cdc25",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/service.ts",
+          "kind": "file",
+          "bytes": 6696,
+          "sha256": "a44ca7a788e75f38d35935c88a449962b906d9281ec3072f818f0459c1c1e613",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/shared/resize.ts",
+          "kind": "file",
+          "bytes": 3048,
+          "sha256": "9b3a4524c2a2772c768e6725a1ff7c9b0136e1a13121f0fc8f3e27fc5ab7bcf3",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/sources/endpoint/config.ts",
+          "kind": "file",
+          "bytes": 4868,
+          "sha256": "222fde86a10d2f2a3c2504a5e60f82cda4d555835295288815464c8a74528d39",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/sources/endpoint/index.ts",
+          "kind": "file",
+          "bytes": 824,
+          "sha256": "39b2bb9fee59b96b58c0e78189baea3ed6454b60cb951affd2f591d9a4ef42db",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/sources/endpoint/test.ts",
+          "kind": "file",
+          "bytes": 2531,
+          "sha256": "4ce315484cb92f9686dc308e3369e24f05071d4a6d62fba8383f958cabc93633",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/sources/vscode/index.ts",
+          "kind": "file",
+          "bytes": 11494,
+          "sha256": "54313a64bf0d39b2b750458689dd6f738e696a4de292a5041c87dcf5b762c5c0",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/sources/vscode/model.ts",
+          "kind": "file",
+          "bytes": 465,
+          "sha256": "e446e217e18056a694d05f13d9e3490f330bab28cb5b6eee3954f05e54232b0b",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/types.ts",
+          "kind": "file",
+          "bytes": 2030,
+          "sha256": "3efac03595c4ef29fa69fc6024dcdda8a97d6d61fd1428f87a4b46eaca7c18c9",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/ui/html.ts",
+          "kind": "file",
+          "bytes": 9520,
+          "sha256": "f18007b4bfab12da63bccc3e7d511850626771edb5129980fccebcb6b5ebb7d6",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/ui/panel.ts",
+          "kind": "file",
+          "bytes": 9886,
+          "sha256": "1fff50141a00edbfe196fc840c80c63cf27726a2dd524df99c506b0c002bae64",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/ui/script.ts",
+          "kind": "file",
+          "bytes": 15630,
+          "sha256": "46e30185c97d682845192a0e0f2f555bd5d689e88edc69a8b338faf7f2cd721c",
+          "generated": false
+        },
+        {
+          "path": "src/provider/vision/ui/style.ts",
+          "kind": "file",
+          "bytes": 7610,
+          "sha256": "6fbcf7d13c9a2e721c02e7e85c91066de20107c832c3d1a634aa68c91297e6e8",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/actions.ts",
+          "kind": "file",
+          "bytes": 2461,
+          "sha256": "567ceefc07f3ce8978e40fe1068d3cd34781839859c90cc55d722f01952a93aa",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/chat-language-models.ts",
+          "kind": "file",
+          "bytes": 4582,
+          "sha256": "2af1754820f83bb5f10dd55f89c6e27230fb8786e78c578af0f2fcf49829155a",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/commands.ts",
+          "kind": "file",
+          "bytes": 23280,
+          "sha256": "326a85fdfb18cea72e2ba6c5f6cc440c3960b9c60fc8824539da739114622ab1",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/diagnostics.ts",
+          "kind": "file",
+          "bytes": 1675,
+          "sha256": "9066a762b44ac9316ff82215996ee53c0f1124e9f6c7d0ac62bc19080150181b",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/index.ts",
+          "kind": "file",
+          "bytes": 52,
+          "sha256": "2ee1d1da741e111cc1b21746860234e71c9abf4aeb5f5b91e149f0d1942e6b06",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/lifecycle.ts",
+          "kind": "file",
+          "bytes": 2213,
+          "sha256": "f303167460566d66f2fff582d66ece11c9f7856767ff9547de74db78a34c4115",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/mcp.ts",
+          "kind": "file",
+          "bytes": 2208,
+          "sha256": "3e98ebef28609f34daa8baf87306eaf6eabc1e7d2c8aba193be7a208dd95d062",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/provider.ts",
+          "kind": "file",
+          "bytes": 1614,
+          "sha256": "9e1cfd5b358d0c89bde6c7db59b409131edcea2fb492b510132b017c87015b48",
+          "generated": false
+        },
+        {
+          "path": "src/runtime/welcome.ts",
+          "kind": "file",
+          "bytes": 608,
+          "sha256": "e3739f7e3560a62c898b62aa3a34002119e3b782dc4f112035e7653662db8515",
+          "generated": false
+        },
+        {
+          "path": "src/types.ts",
+          "kind": "file",
+          "bytes": 7270,
+          "sha256": "fdea7497bc32ddeb9fdc7ad887e977400e4be2f172bdea558b9ff9c0f516223a",
+          "generated": false
+        },
+        {
+          "path": "src/workspace.ts",
+          "kind": "file",
+          "bytes": 669,
+          "sha256": "76059b3abb839043bd7f44a0d1edc58ac745cba8ca61829b761c32fe5523e1eb",
+          "generated": false
+        },
+        {
+          "path": "test/auth.test.ts",
+          "kind": "file",
+          "bytes": 11206,
+          "sha256": "a7675c341c659270352cca182b6b3e1ae32678749da691b508e956b093e3447d",
+          "generated": false
+        },
+        {
+          "path": "test/client/anthropic/convert.test.ts",
+          "kind": "file",
+          "bytes": 2225,
+          "sha256": "99f1d70a26c954f68b2ccef9815b657a3c85261238d3cba4c9988db17154023d",
+          "generated": false
+        },
+        {
+          "path": "test/client/anthropic/stream.test.ts",
+          "kind": "file",
+          "bytes": 2838,
+          "sha256": "1dd5c24a00452ab7d9b4b4ae662e8d8bc84a002c693b9f07d3e3c857de65be55",
+          "generated": false
+        },
+        {
+          "path": "test/client/error.test.ts",
+          "kind": "file",
+          "bytes": 7178,
+          "sha256": "d05e843391cf9b072c319bf4da9c1209f12f8878370cfad7e5081212e26a3fae",
+          "generated": false
+        },
+        {
+          "path": "test/config.test.ts",
+          "kind": "file",
+          "bytes": 38961,
+          "sha256": "14d5a90aff64f04b25b0b795ce44c16d0018af2594ed8584b91340cab111fd99",
+          "generated": false
+        },
+        {
+          "path": "test/endpoint.test.ts",
+          "kind": "file",
+          "bytes": 7221,
+          "sha256": "df0002c51188533aa11261a1470975091bcc561bbd7e42c2b43568ee832e35f9",
+          "generated": false
+        },
+        {
+          "path": "test/host-settings.test.ts",
+          "kind": "file",
+          "bytes": 1667,
+          "sha256": "0295ea8316c7fc8783b508da99ff9eb780376dd71e20efe22f1080ea9e4f5d6f",
+          "generated": false
+        },
+        {
+          "path": "test/manager/panel.test.ts",
+          "kind": "file",
+          "bytes": 9752,
+          "sha256": "39f6d3c7d5093eb5ca25e86c1c5daf3a268b7c5cc60f3381eff3fb510269b2dd",
+          "generated": false
+        },
+        {
+          "path": "test/manager/state.test.ts",
+          "kind": "file",
+          "bytes": 20151,
+          "sha256": "d90b570f06f3ce44d5d67d39290f9e1c193e214c778c499fc6a01319c7ab6bce",
+          "generated": false
+        },
+        {
+          "path": "test/manager/ui.test.ts",
+          "kind": "file",
+          "bytes": 7110,
+          "sha256": "c68a8390ab014dd8f409f1ba31c16806b99baddae4a91ff997fbd41ef3ca3212",
+          "generated": false
+        },
+        {
+          "path": "test/mcp/build.test.ts",
+          "kind": "file",
+          "bytes": 15116,
+          "sha256": "d8d906770ce8b170587830bcdc0b183c7962bb7177bc5f94e8622151fcf0353c",
+          "generated": false
+        },
+        {
+          "path": "test/mcp/config.test.ts",
+          "kind": "file",
+          "bytes": 7854,
+          "sha256": "c7102915f85f0b4b0ab18edc5c62a306c2f8500d6e39b9721512c779283af9d6",
+          "generated": false
+        },
+        {
+          "path": "test/mcp/merge.test.ts",
+          "kind": "file",
+          "bytes": 16279,
+          "sha256": "6d7c4f7e3b080c873ad630a2da7ec5d35929b44204e641bc71e7df5ff655bb80",
+          "generated": false
+        },
+        {
+          "path": "test/mcp/provider.test.ts",
+          "kind": "file",
+          "bytes": 9442,
+          "sha256": "7bfc17bc04c2bb709925481857b3eee4849dd9063a061edd07c67b536f26681f",
+          "generated": false
+        },
+        {
+          "path": "test/mcp/resolve.test.ts",
+          "kind": "file",
+          "bytes": 10429,
+          "sha256": "b7b59f0027c7cf3bdb31e21b1a6d82dbe75a35fb6aada3c44bf4c61150bd3c27",
+          "generated": false
+        },
+        {
+          "path": "test/mcp/schema-sync.test.ts",
+          "kind": "file",
+          "bytes": 7828,
+          "sha256": "a6bdf4797ae843d1b737cd318c0755cdf6d9468c4e0814871f777c62469221f2",
+          "generated": false
+        },
+        {
+          "path": "test/provider/context-usage.test.ts",
+          "kind": "file",
+          "bytes": 1984,
+          "sha256": "91827bfae7f81655cc361e8ac54d53e6f8211c4b855389d5df6e47c9421eda6a",
+          "generated": false
+        },
+        {
+          "path": "test/provider/convert.test.ts",
+          "kind": "file",
+          "bytes": 6013,
+          "sha256": "f01f966ff531c7f24e2e0f981908729b7c9faee439d6ecb792405c9fea570ed9",
+          "generated": false
+        },
+        {
+          "path": "test/provider/debug-dump.test.ts",
+          "kind": "file",
+          "bytes": 10193,
+          "sha256": "0e63f56b73e9f4822f23feda6f4219a88b5235370a10310fe89a39eaee149c82",
+          "generated": false
+        },
+        {
+          "path": "test/provider/index.test.ts",
+          "kind": "file",
+          "bytes": 7353,
+          "sha256": "61a23d595519627ded523bc9c29a7aabd3f4eb916c5237475ec94ecba7851d00",
+          "generated": false
+        },
+        {
+          "path": "test/provider/models.test.ts",
+          "kind": "file",
+          "bytes": 5285,
+          "sha256": "e274c2268fafd00fdfa2eaec8bd6815f45d0abf25a4d7ecd99b0b0d598506503",
+          "generated": false
+        },
+        {
+          "path": "test/provider/pricing/usage.test.ts",
+          "kind": "file",
+          "bytes": 3275,
+          "sha256": "8f4ba16bd4a3b057ba6cb4390537427cf7f3dd2373ea21f743e6e3325de33ce4",
+          "generated": false
+        },
+        {
+          "path": "test/provider/replay.test.ts",
+          "kind": "file",
+          "bytes": 6711,
+          "sha256": "05252feaf4a35c2b2a085109ef7cf260156e35c3ae269bcaf6ccdcff585bb299",
+          "generated": false
+        },
+        {
+          "path": "test/provider/request.test.ts",
+          "kind": "file",
+          "bytes": 43446,
+          "sha256": "df43bc9f9c7b5adf7a4dd06576094286421acfb37cf834c3c574dff477a82e5e",
+          "generated": false
+        },
+        {
+          "path": "test/provider/routing.test.ts",
+          "kind": "file",
+          "bytes": 2159,
+          "sha256": "49a86339e1d33ed5179fd6887ec027e9d67ade25fd319ffa2ab2ffea6db25df9",
+          "generated": false
+        },
+        {
+          "path": "test/provider/segment-trace.test.ts",
+          "kind": "file",
+          "bytes": 2724,
+          "sha256": "8731e46f09769b834e195f4f4f984c889213b0ef493ad3f302539039842a583c",
+          "generated": false
+        },
+        {
+          "path": "test/provider/segment.test.ts",
+          "kind": "file",
+          "bytes": 6903,
+          "sha256": "c2fc875141e1394e81734ce76cb20694cd75ddcad121493f2f8b81e2053535fb",
+          "generated": false
+        },
+        {
+          "path": "test/provider/stream.test.ts",
+          "kind": "file",
+          "bytes": 24350,
+          "sha256": "7838d57ac402da055ce8754aa22fe23eb4601e7dde5af06616c8b798d03b3de2",
+          "generated": false
+        },
+        {
+          "path": "test/provider/tools.test.ts",
+          "kind": "file",
+          "bytes": 2632,
+          "sha256": "fee49ff298e43ed3ce87429392d215ebc244aaf7af5de8fab92d1b4646579dd1",
+          "generated": false
+        },
+        {
+          "path": "test/provider/usage-status.test.ts",
+          "kind": "file",
+          "bytes": 6515,
+          "sha256": "bc966c634029d276bd7c30d93afc90d8104c01a864d47ffca062fc5c84a69f1d",
+          "generated": false
+        },
+        {
+          "path": "test/provider/usage.test.ts",
+          "kind": "file",
+          "bytes": 5614,
+          "sha256": "63ec1730a9fd83c53186ac603acad438804bddc252bf5becea4e42ebef2c4bc9",
+          "generated": false
+        },
+        {
+          "path": "test/provider/vision/consts.test.ts",
+          "kind": "file",
+          "bytes": 1977,
+          "sha256": "00fddb19ee3764a2fdcb16b25cc15c75fc2e78f306ea9c04eb16111953e983aa",
+          "generated": false
+        },
+        {
+          "path": "test/provider/vision/image-capable-tools.test.ts",
+          "kind": "file",
+          "bytes": 10713,
+          "sha256": "69c1cc718e937c71c5e488d6aa1b6325d62497b2c61dfa08bfb000f475e63467",
+          "generated": false
+        },
+        {
+          "path": "test/provider/vision/image-store.test.ts",
+          "kind": "file",
+          "bytes": 13480,
+          "sha256": "2e09b8879384582aba51c6e9f78593a28e83d15291bc8335175d8ec4bcf10095",
+          "generated": false
+        },
+        {
+          "path": "test/provider/vision/resolve.mcp.test.ts",
+          "kind": "file",
+          "bytes": 12046,
+          "sha256": "03fb4e2959b98b3e999ce771ca5e2db0cbc12248ee077f91b80b867453a7c3d7",
+          "generated": false
+        },
+        {
+          "path": "test/provider/vision.resolve.test.ts",
+          "kind": "file",
+          "bytes": 13304,
+          "sha256": "a126d324017669b3393098410e04938042127f932d2b62261ea988992e3f0db1",
+          "generated": false
+        },
+        {
+          "path": "test/provider/vision.service.test.ts",
+          "kind": "file",
+          "bytes": 8158,
+          "sha256": "912381ad6e53e3b40dc8e49af7dd2e7803e0f0a75d21695bbe0a9d6fa5a37317",
+          "generated": false
+        },
+        {
+          "path": "test/runtime/commands.test.ts",
+          "kind": "file",
+          "bytes": 44356,
+          "sha256": "07f60d37001b30e3b9524a3fff63e8771f1faa82e4b0e5dd7d13ab2e7087a6be",
+          "generated": false
+        },
+        {
+          "path": "test/support/vscode.mock.ts",
+          "kind": "file",
+          "bytes": 17322,
+          "sha256": "c3968927016723d8f9c9e5bc7969b97582d68a270f56c401d0f8b48b79a368ba",
+          "generated": false
+        },
+        {
+          "path": "test/workspace.test.ts",
+          "kind": "file",
+          "bytes": 1217,
+          "sha256": "b7e630d5e9d48935eed3781a2241d08e006c4a2cd51884a9ce8f42f24de6b773",
+          "generated": false
+        },
+        {
+          "path": "tsconfig.json",
+          "kind": "file",
+          "bytes": 498,
+          "sha256": "62a145dcb06261f20b8fd9ac386ce0c0a9eb64cb4ee9d1d44a6b5b5af78e0e98",
+          "generated": false
+        },
+        {
+          "path": "vite.config.mts",
+          "kind": "file",
+          "bytes": 1349,
+          "sha256": "828898fadb408bc260730a10769db7e2be7e0116f8bf8c4b49e2eb0afffa6f73",
+          "generated": false
+        },
+        {
+          "path": "vscode.proposed.languageModelThinkingPart.d.ts",
+          "kind": "file",
+          "bytes": 1613,
+          "sha256": "1e78f4dc5da5ae5f542a6a9d9de90e6c736d14b86547e61d6ff7069994ba2f23",
+          "generated": false
+        }
+      ]
+    }
+  ]
+}

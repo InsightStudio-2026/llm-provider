@@ -1,0 +1,12 @@
+# Vite Plus formatting expects LF; Windows checkout must not rewrite it.
+GLM-for-copilot-main/src/** text eol=lf
+GLM-for-copilot-main/test/** text eol=lf
+GLM-for-copilot-main/*.mts text eol=lf
+GLM-for-copilot-main/scripts/** text eol=lf
+
+# Preserve validated embedded webview templates across Windows Git checkouts.
+llm-provider/src/glm/manager/ui/html.ts text eol=lf
+llm-provider/src/glm/manager/ui/style.ts text eol=lf
+llm-provider/src/shared/vision/ui/html.ts text eol=lf
+llm-provider/src/shared/vision/ui/script.ts text eol=lf
+llm-provider/src/shared/vision/ui/style.ts text eol=lf

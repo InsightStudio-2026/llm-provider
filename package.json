@@ -1,0 +1,16 @@
+{
+  "name": "llm-adapter-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Workspace commands for the unified llm-provider extension.",
+  "scripts": {
+    "check:workspace": "node scripts/check-workspace.mjs",
+    "build": "npm run build:extension",
+    "build:extension": "npm --prefix llm-provider run compile",
+    "build:all": "npm run build:extension",
+    "test": "npm run check:workspace && npm run test:extension",
+    "test:extension": "npm --prefix llm-provider test",
+    "test:all": "npm run check:workspace && npm run test:extension",
+    "package:extension": "npm --prefix llm-provider run package --"
+  }
+}

@@ -1,0 +1,2 @@
+# Preserve the archived working-copy bytes across future Git checkouts.
+reference-sources/** -text

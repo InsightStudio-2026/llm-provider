@@ -1,0 +1,4 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+# Keep the accepted embedded script template byte-exact (including its mixed EOL).
+src/glm/manager/ui/script.ts -text

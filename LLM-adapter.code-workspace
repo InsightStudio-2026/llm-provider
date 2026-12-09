@@ -1,0 +1,10 @@
+{
+  "folders": [
+    { "name": "Workspace", "path": "." },
+    { "name": "LLM Provider", "path": "llm-provider" }
+  ],
+  "settings": {
+    "search.exclude": { "**/archives/**": true },
+    "files.watcherExclude": { "**/archives/**": true }
+  }
+}

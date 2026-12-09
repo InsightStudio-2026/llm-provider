@@ -1,0 +1,44 @@
+# Source — only ship compiled output
+src/**
+test/**
+scripts/**
+tmp/**
+session.log
+tmp_probe_*.json
+deepseek2/**
+**/*.ts
+**/*.mts
+!out/**/*.d.ts
+
+# Asset cleanup — only ship the runtime 128×128 PNG and the activity bar SVG
+assets/icon-source.*
+assets/icon@2x.*
+assets/*.svg
+!assets/sidebar-icon.svg
+
+# Dev configs
+.vscode/**
+.vscode-test/**
+.vscode-test.mjs
+tsconfig.json
+eslint.config.mjs
+.prettierignore
+.prettierrc
+
+# Repo metadata
+.github/**
+.gitignore
+docs/**
+
+# Build artifacts kept out of the package
+**/*.map
+*.vsix
+
+# Markdown — keep only the user-facing ones
+*.md
+!README.md
+!README.en.md
+!LICENSE
+!CHANGELOG.md
+!CHANGELOG.en.md
+!resources/walkthrough/*.md

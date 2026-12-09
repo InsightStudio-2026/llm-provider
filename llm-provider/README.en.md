@@ -1,0 +1,68 @@
+[中文](README.md) | English
+
+# LLM Provider
+
+One VS Code language-model provider for DeepSeek, ChatGPT subscription models, Qwen, GLM, and Gemini. Open **LLM Provider：设置后端** (`llmProvider.setup`) after installation; the bilingual page follows the VS Code display language by default and lets you switch language manually.
+
+> **Community and service-policy notice:** Our own code and MIT-derived adapter code use MIT. Forks, modifications, redistribution and contributions are welcome; review, merging and maintenance have no guaranteed turnaround. This product targets VS Code. The existing Gemini subscription OAuth/BAIC channel and local bridge are high-risk experimental implementations, **not official `agy` CLI/ACP integrations**, and are not recommended for use. We do not guarantee compliance, freedom from suspension or lossless model capabilities. Google's [terms, section 6](https://antigravity.google/terms/) distinguish supported official-agent frontends/delegation from prohibited credential reuse, raw model proxies and sharing individual entitlements. Check applicable terms and leave `llmProvider.gemini.subscription.enabled` and `llmProvider.gemini.subscription.localBridge.enabled` off when not using that experimental channel. API access is separate from subscription access.
+
+The experimental channel no longer bundles OAuth client credentials. If you are authorized and still choose to enable it, set `LLM_PROVIDER_GEMINI_OAUTH_CLIENT_ID` and `LLM_PROVIDER_GEMINI_OAUTH_CLIENT_SECRET` before launching VS Code. An optional second client uses `LLM_PROVIDER_GEMINI_OAUTH_ALT_CLIENT_ID` and `LLM_PROVIDER_GEMINI_OAUTH_ALT_CLIENT_SECRET`. This only configures a client; it does not grant Google's authorization or override service terms.
+
+Command titles and native settings descriptions are Chinese by default, including in an English editor. Search the Command Palette for LLM Provider, Qwen or GLM. Management pages and model effort labels still support `llmProvider.uiLanguage: en`. To open this bundled document offline, run `llmProvider.openEnglishReadme`; the release notes command is `llmProvider.openEnglishChangelog`.
+
+## Backends
+
+- **DeepSeek** keeps the established API-key, balance, reasoning-cache, Chat Completions/Responses, tool, image, and usage behavior.
+- **ChatGPT** reads the Codex OAuth account and model catalog. It never asks for an API key and keeps its Responses protocol and refresh lifecycle isolated from DeepSeek.
+- **Qwen** is opt-in and defaults to China Token Plan. China/international Coding Plan, China/international standard API, and custom OpenAI-compatible connections remain available. Every connection/endpoint owns its credential, discovery cache, user model definitions, overrides, and usage state; there is no automatic billing-channel fallback.
+- **GLM** is opt-in and defaults to China Coding Plan. Model Management configures China/international Coding and standard endpoints, custom URLs, OpenAI/Anthropic protocols, model IDs, reasoning, vision, and custom models. Account usage, price estimates, diagnostics, replay, and optional MCP definitions are included.
+- **Gemini** is opt-in and uses a Google AI Studio API key. It speaks the official GenerateContent streaming REST endpoint directly (no OpenAI-compatibility layer), ships a built-in catalogue of current-generation models, and supports custom model entries and thinking levels. **Gemini: Set API Key** validates against `models.list` before saving; **Gemini: Test Connection** lists the models your key can reach.
+- **Gemini subscription** (`llmProvider.gemini.subscription.enabled`) is opt-in: Google-account login (Code Assist), a union catalogue (curated seeds ∪ the server picker table from `fetchAvailableModels` ModelDetails — display names, context windows, capabilities — ∪ live quota buckets for quota notes and wire variants, including Claude-class models), the quota view and the diagnostics report. **Generation rides the BAIC consumer door** (`daily-cloudcode-pa.googleapis.com/v1internal`) — the host the local Antigravity language server was verified streaming on for a seatless consumer account (2026-10-16 logs: streamGenerateContent answered with ResponseIDs); the Code Assist seat door and the flat model path remain recorded fallbacks. `llmProvider.gemini.subscription.experimentalGeneration` (default on) can gate generation back to diagnostics-only.
+
+Qwen, GLM and Gemini switches require a window reload because they change the registered picker catalog. Their management commands remain available while disabled.
+
+## Qwen connections and request controls
+
+**Qwen: Add Connection** offers API-key or explicit no-authentication mode. Disabled connections remain available under **Qwen: Manage Connections**. Model definitions and overrides support `thinkingEffort.levels/default`, `enableThinking`, `reasoningProtocol`, `includeUsage`, and `outputParameter`. An explicit `reasoningEffort: auto` leaves thinking parameters to the service.
+
+`llmProvider.qwen.transport` and each connection's `transport` control retry count, capped backoff, response-header timeout and stream idle timeout. Only Qwen requests adapt explicitly rejected stream-options/output-token parameters, at most twice. Discovery notifications are controlled by `notifyOnDiscovery`.
+
+The optional usage status bar shows input/output for the last real turn; `~` denotes estimates when the service omits usage. **Qwen: Show Usage** includes session and cache totals. Automatic balance refresh defaults off, uses configured same-origin APIs, and requires a separate OpenRouter management credential. **Qwen: Test Connection** runs a short user-requested model test and consumes service quota.
+
+Namespaced raw model IDs containing slashes now use an unambiguous public ID. Reselect affected custom models and update their per-model vision policies; common built-in IDs remain unchanged.
+
+## Gemini models and thinking levels
+
+The Gemini backend converts VS Code chat messages and tool schemas into Gemini's own format (contents/parts, systemInstruction, Gemini Schema with flattened unions) and streams `streamGenerateContent` over SSE. Built-in entries cover `gemini-4-argon`, `gemini-3-pro-preview`, `gemini-3-flash-preview`, `gemini-2.5-pro` and `gemini-2.5-flash`; `llmProvider.gemini.customModels` appends entries with explicit budgets, thinking levels and image capability.
+
+Thinking resolves through picker model configuration, then request-level options, then the global `llmProvider.gemini.thinkingLevel` (`auto`/`low`/`medium`/`high`/`xhigh`). `auto` sends no thinking parameter so the model default applies; the rest map to the official LOW/MEDIUM/HIGH/XHIGH levels, honouring what each model supports (`xhigh` is the fourth tier and is available on `Gemini 4 Hydrogen`). Thoughts surface as ThinkingPart with the one-shot `💭 Thinking...` fallback on hosts without the proposed part.
+
+Tool results pair with their historical calls by function name inside user-role contents; images travel as `inlineData`. Gemini 3 thought signatures accompanying function calls are cached locally (keyed by callId) and re-attached on later requests, preventing the function-calling degradation the official docs warn about. Usage feeds Copilot's native context indicator for real turns only; token counts are local estimates. `llmProvider.gemini.baseUrl` overrides the official endpoint for compatible proxies. The official parameter surface mirrors the AI Studio panel: `safetyMode`, `maxOutputTokens` (cap 1048576), `includeThoughts`, `temperature`/`topP` (-1 = do not send), `stopSequences` (max 5), `mediaResolution`, and the built-in grounding tools `googleSearch`/`urlContext`/`codeExecution` (mutually exclusive with function tools; auto-suppressed when VS Code tools are advertised).
+
+## Host-prompt policy and near-raw chat (all backends)
+
+`llmProvider.systemPromptMode` (inherit/append/override) with `llmProvider.systemPromptText` rewrites the host system prompt in the unified dispatch layer, identically for all five backends, real conversation turns only (auxiliary requests are exempt). Override with an empty custom text sends NO system prompt at all. `llmProvider.advertiseTools: false` stops advertising tool schemas on real turns. Override + no tools + a fresh session approaches the vendor console's raw behaviour; the cost is degraded agent capabilities, so everything defaults to off (inherit + advertise).
+
+## Vision
+
+`llmProvider.vision.backends` and `llmProvider.vision.models` select `inherit`, `off`, `native`, `proxy`, or `mcp`. Empty/default policy preserves the backend's existing behavior, including DeepSeek/GPT. Proxy and MCP preprocessing only runs when explicitly selected. Use **LLM Provider: Configure Vision Proxy** to select a VS Code vision model or a dedicated OpenAI/Anthropic-compatible endpoint; endpoint credentials are bound to the endpoint URL.
+
+GLM also exposes native per-model vision and optional MCP image tools. The Coding Plan preset includes the MCP master switch and offers a reload action. **GLM: Configure MCP Credential Source** manages an explicit official or private credential source; a custom MCP server must declare its credential channel before automatic injection, and never borrows the current private chat key. `llmProvider.glm.mcp.enabled` is false by default and requires reload before it registers MCP server definitions.
+
+## Development
+
+```powershell
+npm ci
+npm test
+npm run lint
+npm run compile
+npm run package
+```
+
+The suite includes the shared DeepSeek/GPT/Qwen regressions, local loopback transport, GLM behavior tests, Gemini bridging tests (schema conversion, message pairing, signature round-trip, stream dispatch), credential-race tests and public model-ID integration. Tests do not read personal credentials or contact paid model services.
+
+The 1.1.2 candidate preserves the 1.1.0 capability fixes and supports VS Code 1.106.0 or newer. Its minimum API typings are pinned to 1.106.0, and isolated host validation covers both the minimum and current host. The previous 1.136.2 lower bound was a conservative test-version restriction, not a required API dependency. The workspace completion record maps every fix to regression evidence; service entitlement and real-account behavior still require external acceptance. License notices are included as `LICENSE-qwen.txt` and `LICENSE-glm.txt`.
+
+GLM key prompts display their destination URL. If the connection changes while a prompt is open, the operation is rejected; reopen it after confirming the endpoint. Custom model names beginning with `~` have newly escaped public IDs in 1.0.5: reselect those models and update their per-model vision policy. Built-in and ordinary custom names keep their IDs; ambiguous old policies are not reassigned automatically.
+
+Setup reports the active GLM default connection rather than assuming China Coding Plan. Model-specific routes can differ; local credential detection is not online validation. GPT refreshes are serialized by auth-file path and reread credentials after acquiring the lock. If the lock stays busy, retry once the other refresh finishes; the extension does not refresh or write without that lock. Other applications may use different locking protocols, so their independently managed OAuth writes cannot be made fully atomic with this extension by the sidecar lock alone.

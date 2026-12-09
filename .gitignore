@@ -1,0 +1,26 @@
+# Shared rules for all imported projects. Keep project-specific rules local.
+node_modules/
+out/
+dist/
+coverage/
+artifacts/
+.vscode-test/
+*.vsix
+.vs/
+*.js.map
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+# Local credentials (example templates remain trackable).
+.env
+.env.*
+!.env.example
+# Historical local diagnostics are retained on disk, not committed with the product.
+/llm-provider/tmp/
+/llm-provider/tmp_probe_*.json
+
+# Nested reference repository (own .git); never a gitlink in this repo.
+/archives/reference-sources/antigravity-sdk-python/
+
+/archives/reference-sources/antigravity-cli/

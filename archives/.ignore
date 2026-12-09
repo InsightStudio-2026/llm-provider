@@ -1,0 +1,3 @@
+# Historical snapshots are intentionally excluded from default ripgrep searches.
+# Read them by explicit path or use rg --no-ignore when auditing the archive.
+*

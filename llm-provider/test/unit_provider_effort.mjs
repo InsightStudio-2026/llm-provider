@@ -1,0 +1,280 @@
+// Execute the compiled backend, provider, converters and stream handlers.
+// Only host APIs, credentials, catalog lookup, timers and fetch are mocked.
+// Synthetic Astra capabilities are fixtures, not a claim about the live catalog.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const out = fileURLToPath(new URL("../out/", import.meta.url));
+const disposable = () => ({ dispose() {} });
+let protocol = "chat-completions";
+const vscode = {
+	workspace: { getConfiguration: () => ({ get: (key, fallback) => key === "apiProtocol" ? protocol : fallback }) },
+	EventEmitter: class { event = disposable; fire() {} dispose() {} },
+	LanguageModelTextPart: class { constructor(value) { this.value = value; } },
+	LanguageModelThinkingPart: class { constructor(value, id, metadata) { this.value = value; this.id = id; this.metadata = metadata; } },
+	LanguageModelToolCallPart: class { constructor(callId, name, input) { this.callId = callId; this.name = name; this.input = input; } },
+	LanguageModelChatMessageRole: { User: 1, Assistant: 2 },
+	LanguageModelChatToolMode: { Required: 2 },
+	window: { showErrorMessage: async () => undefined, showWarningMessage: async () => undefined },
+};
+const authMock = {
+	ChatGptAuthManager: class {
+		async ensureFreshAsync() { return { token: "fixture-token", accountId: "fixture-account" }; }
+	},
+	defaultAuthFilePath: () => { throw new Error("Auth files must not be accessed"); },
+};
+let sent = [];
+let streamMode = "normal";
+async function mockFetch(url, init) {
+	const body = JSON.parse(init.body);
+	sent.push({ url, body });
+	let sse = url.endsWith("/responses")
+		? 'data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
+		: 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+	if (streamMode === "no-newline") sse = sse.trimEnd();
+	if (streamMode === "unterminated") sse = 'data: {"type":"response.output_text.delta","delta":"ok"}\n\n';
+	if (streamMode === "failed") sse = 'data: {"type":"response.failed","response":{"error":{"message":"fixture failure"}}}\n\n';
+	if (streamMode === "after-terminal") sse += 'data: {"type":"response.failed","response":{"error":{"message":"must not process after completion"}}}\n\n';
+	if (["tool-item-id", "duplicate-tool", "bad-tool"].includes(streamMode)) {
+		const item = { id: "item-1", call_id: "call-1", type: "function_call", name: "fixture" };
+		if (streamMode === "bad-tool") item.arguments = "{broken";
+		const events = [
+			{ type: "response.output_text.delta", delta: "ok" },
+			{ type: "response.function_call_arguments.delta", item_id: "item-1", delta: '{"path":' },
+			{ type: "response.function_call_arguments.delta", item_id: "item-1", delta: '"src"}' },
+			{ type: "response.output_item.done", item },
+			...(streamMode === "duplicate-tool" ? [{ type: "response.output_item.done", item }] : []),
+			{ type: "response.completed", response: {} },
+		];
+		sse = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
+	}
+	if (streamMode === "summary-boundary") {
+		// Two discrete summary segments of ONE reasoning item, exactly the shape
+		// that produced the fused `****` / glued-word thinking blocks in the UI.
+		const events = [
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "**Checking workspace status**" },
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 1, delta: "**Reviewing repository state**" },
+			{ type: "response.output_text.delta", delta: "ok" },
+			{ type: "response.completed", response: {} },
+		];
+		sse = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
+	}
+	return new Response(sse, { status: 200 });
+}
+const modules = new Map();
+function load(name) {
+	const file = path.resolve(out, name + ".js");
+	if (modules.has(file)) { return modules.get(file).exports; }
+	const mod = { exports: {} };
+	modules.set(file, mod);
+	const localRequire = (id) => {
+		if (id === "vscode") { return vscode; }
+		if (id === "./chatgpt_auth") { return authMock; }
+		if (id.startsWith(".")) {
+			// Resolve like Node does: relative to THIS module's directory, so
+			// nested modules (`out/shared/i18n.js` requiring `../ui_language`)
+			// load from the right place instead of the test folder.
+			const next = path.posix.normalize(path.posix.join(path.posix.dirname(name), id));
+			return load(next);
+		}
+		return require(id);
+	};
+	const run = vm.runInThisContext(
+		`(function(require,module,exports,fetch,setInterval,setTimeout,clearTimeout){${fs.readFileSync(file, "utf8")}\n})`,
+		{ filename: file },
+	);
+	run(localRequire, mod, mod.exports, mockFetch, disposable, disposable, () => {});
+	return mod.exports;
+}
+const { createChatGptDescriptor, createDeepSeekDescriptor } = load("backend");
+const { DeepSeekV4ChatModelProvider } = load("provider");
+const { buildConfigurationSchema } = load("chatgpt_catalog");
+const secrets = { get: async () => "fixture-key", onDidChange: disposable };
+const gpt = createChatGptDescriptor({ log() {} });
+const deepseek = createDeepSeekDescriptor(secrets);
+const astra = {
+	id: "gpt-6-astra", apiModel: "gpt-6-astra", displayName: "Synthetic Astra", tooltip: "",
+	thinking: true, imageInput: true, maxInputTokens: 872000, maxOutputTokens: 128000,
+	reasoningLevels: ["low", "medium", "high"], defaultReasoningLevel: "medium",
+};
+const supportsNone = { ...astra, reasoningLevels: ["none", "low", "medium", "high"] };
+const prompts = {
+	"main-agent": "You are an expert AI programming assistant",
+	"chat-title": "You are an expert in crafting ultra-compact titles",
+	"conversation-summarizer": "Your task is to create a comprehensive, detailed summary of the entire conversation",
+};
+let passed = 0;
+let failed = 0;
+async function check(label, fn) {
+	try {
+		await fn();
+		console.log(`  PASS ${label}`);
+		passed++;
+	} catch (error) {
+		console.error(`  FAIL ${label}: ${error.message}`);
+		failed++;
+	}
+}
+async function request(backend, variant, kind, options) {
+	sent = [];
+	const logs = [];
+	let resolutions = 0;
+	const descriptor = {
+		...backend,
+		features: { ...backend.features, balance: false },
+		findVariant: async () => variant,
+		resolveReasoningEffort: (...args) => { resolutions++; return backend.resolveReasoningEffort(...args); },
+	};
+	const provider = new DeepSeekV4ChatModelProvider(
+		descriptor, secrets, "fixture", { appendLine() {}, info: (line) => logs.push(line), append() {} },
+		{ get: () => undefined, update: async () => {} }, undefined,
+	);
+	const messages = [
+		{ role: 0, content: [new vscode.LanguageModelTextPart(prompts[kind])] },
+		{ role: 2, content: [new vscode.LanguageModelTextPart("Previous answer")] },
+		{ role: 1, content: [new vscode.LanguageModelTextPart("Continue")] },
+	];
+	const parts = [];
+	try {
+		await provider.provideLanguageModelChatResponse(
+			{ id: variant.id, name: variant.displayName }, messages, options,
+			{ report: (part) => parts.push(part) },
+			{ isCancellationRequested: false, onCancellationRequested: disposable },
+		);
+		assert.equal(resolutions, 1, "resolve exactly once");
+		assert.equal(sent.length, 1, "one mocked request");
+		assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
+		return { body: sent[0].body, snapshot: provider.contextUsage.getSnapshot(), parts, logs };
+	} finally {
+		provider.dispose();
+	}
+}
+
+const cases = [
+	["main High", astra, "main-agent", undefined, "high", "high"],
+	["title retains High without none", astra, "chat-title", undefined, "high", "high"],
+	["title uses none when supported", supportsNone, "chat-title", undefined, "high", "none"],
+	["old picker off falls back", astra, "main-agent", undefined, "off", "medium"],
+	["old raw none falls back", astra, "main-agent", "none", undefined, "medium"],
+	["modelOptions High beats picker off", astra, "main-agent", "high", "off", "high"],
+	["invalid override falls through to picker", astra, "main-agent", "bogus", "high", "high"],
+	["invalid catalog default falls back", { ...astra, defaultReasoningLevel: "bogus" }, "main-agent", undefined, undefined, "low"],
+	["summarizer preserves High", supportsNone, "conversation-summarizer", undefined, "high", "high"],
+	["supported picker off", supportsNone, "main-agent", undefined, "off", "none"],
+	["supported raw none", supportsNone, "main-agent", "none", undefined, "none"],
+	["no enum auxiliary omits reasoning", { ...astra, thinking: false, reasoningLevels: undefined }, "chat-title", undefined, "high", undefined],
+	["no enum old off omits reasoning", { ...astra, thinking: false, reasoningLevels: [] }, "main-agent", undefined, "off", undefined],
+	["no enum thinking model never invents max", { ...astra, reasoningLevels: undefined }, "main-agent", undefined, "high", undefined],
+];
+for (const [label, variant, kind, override, picker, expected] of cases) {
+	const options = { modelOptions: { reasoningEffort: override }, modelConfiguration: { reasoningEffort: picker } };
+	await check(`resolver: ${label}`, () => {
+		assert.equal(gpt.resolveReasoningEffort(variant, { ...options, kind }), expected);
+	});
+	await check(`provider wire: ${label}`, async () => {
+		const { body, snapshot } = await request(gpt, variant, kind, options);
+		assert.equal(body.reasoning?.effort, expected);
+		assert.equal(body.reasoning?.summary, expected && expected !== "none" ? "auto" : undefined);
+		if (expected === undefined) { assert.equal(body.reasoning, undefined); }
+		assert.equal(body.store, false);
+		assert.equal(body.max_output_tokens, undefined);
+		assert.equal(body.temperature, undefined);
+		assert.equal(snapshot.thinking, variant.thinking && expected !== "none");
+	});
+}
+await check("schema None capability, labels and default", () => {
+	const prop = buildConfigurationSchema(astra).properties.reasoningEffort;
+	assert.deepEqual(prop.enum, ["low", "medium", "high"]);
+	assert.deepEqual(prop.enumItemLabels, ["Low", "Medium", "High"]);
+	assert.equal(prop.default, "medium");
+	const noneProp = buildConfigurationSchema({ ...supportsNone, defaultReasoningLevel: "none" }).properties.reasoningEffort;
+	assert.deepEqual(noneProp.enum, ["off", "low", "medium", "high"]);
+	assert.equal(noneProp.enumItemLabels[0], "None");
+	assert.equal(noneProp.default, "off");
+	const onlyNone = buildConfigurationSchema({ ...supportsNone, reasoningLevels: ["none"], defaultReasoningLevel: "bogus" });
+	assert.equal(onlyNone.properties.reasoningEffort.default, "off");
+});
+await check("stream guard: GPT silence-based idle, DeepSeek keeps the default", () => {
+	// Subagent turns stream for minutes; the guard must be SILENCE (any delta
+	// resets it), never a total duration cap.
+	assert.equal(gpt.streamIdleTimeout(astra), 180_000);
+	assert.equal(deepseek.streamIdleTimeout, undefined);
+});
+const dsVariant = await deepseek.findVariant("deepseek-v4-pro");
+for (const wireProtocol of ["chat-completions", "responses"]) {
+	protocol = wireProtocol;
+	for (const [label, kind, override, picker, expected] of [
+		["High", "main-agent", undefined, "high", "high"],
+		["picker off", "main-agent", undefined, "off", "none"],
+		["auxiliary off", "chat-title", undefined, "high", "none"],
+		["override beats off", "main-agent", "high", "off", "high"],
+	]) {
+		await check(`DeepSeek ${wireProtocol}: ${label}`, async () => {
+			const { body, snapshot, logs } = await request(deepseek, dsVariant, kind, {
+				modelOptions: { reasoningEffort: override }, modelConfiguration: { reasoningEffort: picker },
+			});
+			// TTFT telemetry: exactly one line per streamed request, naming the
+			// kind of the first delta (the mock stream leads with text).
+			const ttft = logs.filter((line) => line.startsWith("stream.ttft"));
+			assert.equal(ttft.length, 1, "exactly one stream.ttft line");
+			assert.match(ttft[0], /"kind":"text"/, "first-delta kind reported");
+			assert.match(ttft[0], /"ms":\d+/, "duration reported");
+			const thinking = expected !== "none";
+			assert.equal(snapshot.thinking, thinking);
+			assert.equal(snapshot.maxOutputTokens, thinking ? 393216 : 65536);
+			assert.equal(snapshot.maxInputTokens, thinking ? 655360 : 983040);
+			if (wireProtocol === "responses") {
+				assert.equal(body.reasoning.effort, expected);
+			} else {
+				assert.equal(body.thinking.type, thinking ? "enabled" : "disabled");
+				assert.equal(body.reasoning_effort, thinking ? expected : undefined);
+				const assistant = body.messages.find((message) => message.role === "assistant");
+				assert.equal(assistant.reasoning_content, thinking ? "" : undefined);
+			}
+		});
+	}
+}
+for (const mode of ["no-newline", "after-terminal", "unterminated", "failed"]) {
+	await check(`GPT stream boundary: ${mode}`, async () => {
+		streamMode = mode;
+		try {
+			if (mode === "unterminated" || mode === "failed") {
+				await assert.rejects(request(gpt, astra, "main-agent", {}), /terminal event|fixture failure/);
+			} else { await request(gpt, astra, "main-agent", {}); }
+		} finally { streamMode = "normal"; }
+	});
+}
+for (const mode of ["tool-item-id", "duplicate-tool", "bad-tool"]) {
+	await check(`GPT tool stream: ${mode}`, async () => {
+		streamMode = mode;
+		try {
+			if (mode === "bad-tool") { await assert.rejects(request(gpt, astra, "main-agent", {}), /Invalid JSON/); }
+			else {
+				const { parts } = await request(gpt, astra, "main-agent", {});
+				const calls = parts.filter(part => part instanceof vscode.LanguageModelToolCallPart);
+				assert.equal(calls.length, 1); assert.equal(calls[0].callId, "call-1"); assert.deepEqual(calls[0].input, { path: "src" });
+			}
+		} finally { streamMode = "normal"; }
+	});
+}
+await check("GPT reasoning summary segments keep paragraph boundaries", async () => {
+	streamMode = "summary-boundary";
+	try {
+		const { parts } = await request(gpt, astra, "main-agent", {});
+		const thinking = parts
+			.filter((part) => part instanceof vscode.LanguageModelThinkingPart)
+			.map((part) => part.value)
+			.join("");
+		// Adjacent `**…**` summaries must NOT fuse into `****`: the segment
+		// boundary becomes a markdown paragraph break, and no separator is
+		// inserted before the very first segment.
+		assert.equal(thinking, "**Checking workspace status**\n\n**Reviewing repository state**");
+	} finally { streamMode = "normal"; }
+});
+console.log(`\n=== Provider effort: ${passed} passed, ${failed} failed (mock network/auth only) ===`);
+if (failed > 0) { process.exitCode = 1; }

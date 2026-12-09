@@ -1,0 +1,180 @@
+{
+  "reason": "User requires no old-adapter configuration/migration layer. These positive migration contracts are replaced by strict negative boundaries, not skipped.",
+  "retired": [
+    {
+      "file": "config.test.ts",
+      "contract": "uses canonical fields first while legacy settings fill missing fields",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "lets higher-scope legacy values override lower-scope canonical values",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "migrates every scope independently, then removes its legacy values",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "keeps canonical conflicts while filling fields that only exist in legacy settings",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "preserves an empty higher-scope legacy custom model list after migration",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "replaces lower-scope legacy custom models while keeping same-scope canonical fields",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "treats a sparse higher-scope legacy custom model as a full replacement",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "writes folder tombstones for models omitted by a folder legacy list",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "preserves legacy fallback settings when the canonical write fails",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "continues clearing legacy settings when one cleanup update fails",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "falls back to legacy tuple when endpoint is unset (backward compat)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "legacy apiProtocol=anthropic + international region now resolves to the international Anthropic endpoint (regression)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "endpoint preset takes precedence over legacy tuple",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "writes the derived endpoint and clears the legacy keys",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "maps legacy anthropic protocol to the international Anthropic endpoint (regression)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "derives each workspace folder endpoint from its own legacy tuple",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "migrates Global and partial Workspace tuples without crossing scope values",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "keeps the legacy tuple when the endpoint write fails",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "does nothing when no legacy keys are configured",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "preserves an explicitly configured endpoint and clears its ignored tuple",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "does not let a child legacy tuple override an inherited canonical endpoint",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "config.test.ts",
+      "contract": "is idempotent — running twice yields the same state",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "manager/state.test.ts",
+      "contract": "shows legacy base URLs and custom models as editable effective values",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "manager/state.test.ts",
+      "contract": "resets legacy model maps at the selected scope without removing sibling entries",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "manager/state.test.ts",
+      "contract": "recognizes a legacy parent custom model when resetting a canonical child override",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "manager/state.test.ts",
+      "contract": "writes a canonical tombstone when deleting a legacy custom model",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "preserves Global-scope legacy settings when reading user-scope only (F1)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "cleans stale legacy modelEndpointOverrides and modelVisionModes (pure legacy)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "cleans both canonical and stale legacy entries together",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "preserves non-matching legacy sibling model entries",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "recovers on retry after a legacy vision write failure (R5 retry)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "does NOT promote legacy sibling models into canonical modelManagement",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "preserves glm-5.3 legacy entries when route matches but vision does not (R4 F2a)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "preserves glm-5.3 legacy entries when vision matches but route does not (R4 F2b)",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    },
+    {
+      "file": "runtime/commands.test.ts",
+      "contract": "does not promote legacy siblings to canonical when canonical already has preset entries",
+      "replacement": "canonical-boundaries.test.ts rejects retired settings; canonical scope/model/preset behavior remains covered"
+    }
+  ]
+}

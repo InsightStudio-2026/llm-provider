@@ -1,0 +1,16 @@
+# Packaging rules apply from this extension directory, not the repository root.
+src/**
+test/**
+docs/**
+scripts/**
+prepare-for-github.sh
+tsconfig.json
+.vscode/**
+node_modules/**
+FIXES.md
+参考/**
+**/*.map
+*.vsix
+.gitignore
+.env*
+!.env.example

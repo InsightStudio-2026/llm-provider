@@ -1,0 +1,345 @@
+// Pure tests for the ChatGPT catalog (`src/chatgpt_catalog.ts`).
+// Multi-writer cache fault tolerance, visibility filtering, the `ultra`
+// effort exclusion (not an effort — §2.6), retirement passthrough,
+// static fallback, and the picker configurationSchema contract (§2.8:
+// group:'navigation' + non-empty enum + REQUIRED default).
+//
+//     npm test
+//
+// Exits 0 on all-pass, 1 on any failure.
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+	loadChatGptCatalog,
+	buildConfigurationSchema,
+	defaultCodexHome,
+	defaultModelsCachePath,
+} from "../out/chatgpt_catalog.js";
+
+let passed = 0;
+let failed = 0;
+
+function assertOk(label, cond) {
+	if (cond) {
+		console.log(`  ✓ ${label}`);
+		passed++;
+	} else {
+		console.log(`  ✗ ${label}`);
+		failed++;
+	}
+}
+
+function assertDeep(label, got, expected) {
+	const ok = JSON.stringify(got) === JSON.stringify(expected);
+	if (ok) {
+		console.log(`  ✓ ${label}`);
+		passed++;
+	} else {
+		console.log(`  ✗ ${label}`);
+		console.log(`      expected=${JSON.stringify(expected)}`);
+		console.log(`      got     =${JSON.stringify(got)}`);
+		failed++;
+	}
+}
+
+function tmpCache(write) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ds4cat-"));
+	const file = path.join(dir, "models_cache.json");
+	if (write !== undefined) {
+		fs.writeFileSync(file, typeof write === "string" ? write : JSON.stringify(write));
+	}
+	return file;
+}
+
+const GOOD_CACHE = {
+	models: [
+		{
+			slug: "gpt-9-test",
+			display_name: "GPT-9 Test",
+			visibility: "list",
+			description: "test model",
+			supported_reasoning_levels: ["low", "medium", "high", "ultra"],
+			default_reasoning_level: "high",
+			context_window: 400000,
+		},
+		{ slug: "gpt-hidden", display_name: "Hidden", visibility: "private" },
+		{ display_name: "No slug row" },
+		{
+			slug: "gpt-retiring",
+			display_name: "GPT Retiring",
+			visibility: "list",
+			supported_reasoning_levels: ["low", "high"],
+			default_reasoning_level: "ultra",
+			upgrade: { retirement_at: "2026-12-01" },
+		},
+	],
+};
+
+// ---------------------------------------------------------------------------
+console.log("Case 1: dynamic cache — filtering and shape");
+// ---------------------------------------------------------------------------
+{
+	const result = loadChatGptCatalog(tmpCache(GOOD_CACHE));
+	assertOk("not stale", !result.stale);
+	assertDeep("ids after visibility/slug filtering", result.entries.map((e) => e.id), ["gpt-9-test", "gpt-retiring"]);
+	const main = result.entries[0];
+	assertOk("ultra excluded from levels", JSON.stringify(main.reasoningLevels) === JSON.stringify(["low", "medium", "high"]));
+	assertOk("context_window passthrough when max_context_window absent", main.maxInputTokens === 400000);
+	assertOk("thinking inferred from levels", main.thinking === true);
+	assertOk("imageInput true (GPT-5.x family is multimodal)", main.imageInput === true);
+	const retiring = result.entries[1];
+	assertOk("ultra default coerced to first level", retiring.defaultReasoningLevel === "low");
+	assertOk("retirement_at passthrough", retiring.retirementAt === "2026-12-01");
+	assertOk("entries carry configurationSchema", typeof main.configurationSchema === "object");
+}
+
+// ---------------------------------------------------------------------------
+console.log("Case 1c: max_context_window resolution (probe 085/085d semantics)");
+// ---------------------------------------------------------------------------
+// The live cache pairs context_window=272000 with max_context_window=872000
+// on the gpt-5.6 family and gpt-6-astra; the smaller number is only the
+// DEFAULT TIER. Reading context_window alone understated those windows 3.2x
+// and (with the 128K display output budget) showed "400K" in the picker.
+{
+	const dual = loadChatGptCatalog(tmpCache({
+		models: [
+			{
+				slug: "gpt-5.6-sol",
+				display_name: "GPT-5.6-Sol",
+				visibility: "list",
+				supported_reasoning_levels: [{ effort: "low" }],
+				context_window: 272000,
+				max_context_window: 872000,
+			},
+		],
+	}));
+	assertOk("max_context_window preferred over context_window", dual.entries[0].maxInputTokens === 872000);
+
+	const objShaped = loadChatGptCatalog(tmpCache({
+		models: [
+			{
+				slug: "gpt-x",
+				visibility: "list",
+				supported_reasoning_levels: [{ effort: "low" }],
+				context_window: { total: 272000 },
+				max_context_window: { total: 872000, max_input_tokens: 800000 },
+			},
+		],
+	}));
+	// total wins over max_input_tokens inside readWindowField (total || max).
+	assertOk("object-shaped max_context_window parsed", objShaped.entries[0].maxInputTokens === 872000);
+
+	const equal = loadChatGptCatalog(tmpCache({
+		models: [
+			{
+				slug: "gpt-5.5",
+				visibility: "list",
+				supported_reasoning_levels: [{ effort: "low" }],
+				context_window: 272000,
+				max_context_window: 272000,
+			},
+		],
+	}));
+	assertOk("equal fields unaffected (gpt-5.5 stays 272000)", equal.entries[0].maxInputTokens === 272000);
+
+	const zeroMax = loadChatGptCatalog(tmpCache({
+		models: [
+			{
+				slug: "gpt-y",
+				visibility: "list",
+				supported_reasoning_levels: [{ effort: "low" }],
+				context_window: 300000,
+				max_context_window: 0,
+			},
+		],
+	}));
+	assertOk("zero/unusable max_context_window falls through to context_window", zeroMax.entries[0].maxInputTokens === 300000);
+}
+
+// ---------------------------------------------------------------------------
+console.log("Case 1b: live codex cache shapes (0.153 verified 2026-09-08)");
+// ---------------------------------------------------------------------------
+{
+	// The real cache ships supported_reasoning_levels as OBJECTS
+	// ([{effort, description}]) and omits context_window entirely (or
+	// carries it as an object). The old string-only filter dropped every
+	// level → thinking:false → temperature leaked into GPT bodies → 400.
+	const LIVE_SHAPES = {
+		models: [
+			{
+				slug: "gpt-5.6-terra",
+				display_name: "GPT-5.6-Terra",
+				visibility: "list",
+				supported_reasoning_levels: [
+					{ effort: "low", description: "Fast responses with lighter reasoning" },
+					{ effort: "medium", description: "Balances speed and reasoning depth" },
+					{ effort: "xhigh", description: "Extra high reasoning depth" },
+				],
+				default_reasoning_level: "medium",
+				// context_window ABSENT — documented table must supply it
+			},
+			{
+				slug: "gpt-5.5",
+				display_name: "GPT-5.5",
+				visibility: "list",
+				supported_reasoning_levels: [{ effort: "high" }],
+				context_window: { total: 1050000, max_input_tokens: 922000 },
+			},
+			{
+				slug: "gpt-unknown-slug",
+				display_name: "Unknown",
+				visibility: "list",
+				supported_reasoning_levels: [{ effort: "low" }],
+				// no context_window and not in the documented table
+			},
+		],
+	};
+	const result = loadChatGptCatalog(tmpCache(LIVE_SHAPES));
+	assertOk("not stale", !result.stale);
+	const terra = result.entries[0];
+	assertOk("object-shaped levels parsed", JSON.stringify(terra.reasoningLevels) === JSON.stringify(["low", "medium", "xhigh"]));
+	assertOk("object levels → thinking true (the 400 root cause)", terra.thinking === true);
+	assertOk("missing context_window → conservative default", terra.maxInputTokens === 272000);
+	const gpt55 = result.entries[1];
+	assertOk("object context_window.total picked", gpt55.maxInputTokens === 1050000);
+	const unknown = result.entries[2];
+	assertOk("unknown slug → conservative default", unknown.maxInputTokens === 272000);
+	assertOk("schema hides unsupported off switch", !terra.configurationSchema.properties.reasoningEffort.enum.includes("off"));
+}
+
+// ---------------------------------------------------------------------------
+console.log("Case 2: fault tolerance — missing / bad / half-written cache");
+// ---------------------------------------------------------------------------
+{
+	assertOk("missing file → fallback + stale", loadChatGptCatalog(tmpCache(undefined)).stale);
+	assertOk("invalid JSON → fallback + stale", loadChatGptCatalog(tmpCache("{not json")).stale);
+	assertOk("empty models array → fallback + stale", loadChatGptCatalog(tmpCache({ models: [] })).stale);
+	const result = loadChatGptCatalog(tmpCache("{not json"));
+	assertDeep("fallback lineup (§2.6)", result.entries.map((e) => e.id), ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4-mini"]);
+	assertOk("fallback entries carry schema + default", result.entries.every((e) => e.configurationSchema?.properties?.reasoningEffort?.default));
+	assertOk("no ultra anywhere in fallback", result.entries.every((e) => !e.reasoningLevels.includes("ultra")));
+	// Window tiers mirror the live cache (probe 085): the 5.6 family ships
+	// max_context_window=872000, while gpt-5.5's two fields both equal 272000.
+	const byId56 = Object.fromEntries(result.entries.map((e) => [e.id, e]));
+	assertOk("fallback 5.6 family input window 872000", ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"].every((id) => byId56[id].maxInputTokens === 872000));
+	assertOk("fallback gpt-5.5 stays 272000", byId56["gpt-5.5"].maxInputTokens === 272000);
+	assertOk("fallback gpt-5.4-mini stays 272000", byId56["gpt-5.4-mini"].maxInputTokens === 272000);
+}
+
+// ---------------------------------------------------------------------------
+console.log("Case 3: buildConfigurationSchema — picker contract (§2.8)");
+// ---------------------------------------------------------------------------
+{
+	const schema = buildConfigurationSchema({
+		id: "x",
+		displayName: "X",
+		tooltip: "",
+		apiModel: "x",
+		thinking: true,
+		imageInput: false,
+		maxInputTokens: 1,
+		maxOutputTokens: 1,
+		reasoningLevels: ["low", "medium", "high"],
+		defaultReasoningLevel: "medium",
+	});
+	const prop = schema.properties.reasoningEffort;
+	assertOk("property name is reasoningEffort (feeds modelConfiguration verbatim)", !!prop);
+	assertOk("group navigation (required for picker rendering)", prop.group === "navigation");
+	assertDeep("enum mirrors supported levels only", prop.enum, ["low", "medium", "high"]);
+	assertOk("default present (portability risk 1)", prop.default === "medium");
+	assertDeep("enumItemLabels omit unsupported None", prop.enumItemLabels, ["Low", "Medium", "High"]);
+	// Hover descriptions: no cache wording on this synthetic entry, so the
+	// official codex wording fills in (never empty strings).
+	assertDeep("enumDescriptions fall back to official wording", prop.enumDescriptions, [
+		"Fast responses with lighter reasoning",
+		"Balances speed and reasoning depth for everyday tasks",
+		"Greater reasoning depth for complex problems",
+	]);
+	// Cache-supplied wording wins over the official fallback.
+	const withDesc = buildConfigurationSchema({
+		id: "x",
+		displayName: "X",
+		tooltip: "",
+		apiModel: "x",
+		thinking: true,
+		imageInput: true,
+		maxInputTokens: 1,
+		maxOutputTokens: 1,
+		reasoningLevels: ["low", "high"],
+		defaultReasoningLevel: "low",
+		reasoningLevelDescriptions: { low: "cache says light", high: "cache says deep" },
+	});
+	assertDeep("cache wording wins", withDesc.properties.reasoningEffort.enumDescriptions, [
+		"cache says light",
+		"cache says deep",
+	]);
+
+	// gpt-5.4-mini's official default is `none` — the schema must fold it
+	// into the single `off` entry instead of rendering a duplicate.
+	const withNone = buildConfigurationSchema({
+		id: "x",
+		displayName: "X",
+		tooltip: "",
+		apiModel: "x",
+		thinking: true,
+		imageInput: true,
+		maxInputTokens: 1,
+		maxOutputTokens: 1,
+		reasoningLevels: ["none", "low", "medium"],
+		defaultReasoningLevel: "none",
+	});
+	const noneProp = withNone.properties.reasoningEffort;
+	assertDeep("none folded: single off entry, no duplicate", noneProp.enum, ["off", "low", "medium"]);
+	assertOk("none default maps to off", noneProp.default === "off");
+
+	const fallbackDefault = buildConfigurationSchema({
+		id: "x",
+		displayName: "X",
+		tooltip: "",
+		apiModel: "x",
+		thinking: true,
+		imageInput: false,
+		maxInputTokens: 1,
+		maxOutputTokens: 1,
+		reasoningLevels: ["low", "high"],
+		defaultReasoningLevel: "bogus",
+	});
+	assertOk("invalid default falls back to first level", fallbackDefault.properties.reasoningEffort.default === "low");
+
+	const noLevels = buildConfigurationSchema({
+		id: "x",
+		displayName: "X",
+		tooltip: "",
+		apiModel: "x",
+		thinking: false,
+		imageInput: false,
+		maxInputTokens: 1,
+		maxOutputTokens: 1,
+	});
+	assertDeep("no levels → empty schema", noLevels, {});
+}
+
+// ---------------------------------------------------------------------------
+console.log("Case 4: default paths honour CODEX_HOME");
+// ---------------------------------------------------------------------------
+{
+	const prev = process.env["CODEX_HOME"];
+	try {
+		process.env["CODEX_HOME"] = path.join(path.sep, "custom", "codex");
+		assertOk("defaultCodexHome honours CODEX_HOME", defaultCodexHome() === path.join(path.sep, "custom", "codex"));
+		assertOk("models cache under CODEX_HOME", defaultModelsCachePath() === path.join(path.sep, "custom", "codex", "models_cache.json"));
+	} finally {
+		if (prev === undefined) {
+			delete process.env["CODEX_HOME"];
+		} else {
+			process.env["CODEX_HOME"] = prev;
+		}
+	}
+}
+
+console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);
+if (failed > 0) {
+	process.exit(1);
+}
