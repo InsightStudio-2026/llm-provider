@@ -226,6 +226,38 @@ await check("Fast and Standard turns preserve model and effort without sharing a
 	assert.equal(quick.reasoning.effort, "high");
 	assert.deepEqual(standard.reasoning, quick.reasoning);
 });
+await check("Lightning button selects the matching variant directly, with host-driven on/off icons", async () => {
+	const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+	const actions = new Map();
+	const selected = [];
+	vscode.commands = {
+		registerCommand(id, fn) { actions.set(id, fn); return disposable(); },
+		async executeCommand(id, options) {
+			if (id === 'setContext') return;
+			assert.equal(id, 'workbench.action.chat.open');
+			assert.deepEqual(Object.keys(options), ['modelSelector']); // neither a picker nor an input submission
+			selected.push(options.modelSelector);
+		},
+	};
+	let entries = [{ apiModel: astra.id, id: `${astra.id}-fast`, serviceTier: 'priority' }];
+	load('chatgpt_speed').registerSpeedButtons({ extension: { packageJSON: manifest }, subscriptions: [] }, { vendor: gpt.vendor, listModels: async () => entries }, () => {});
+	for (const [surface, prefix, vendor] of [['agent', 'llm-provider/', 'agent-host-copilotcli'], ['chat', '', 'llm-provider']]) {
+		const icons = [];
+		for (const [direction, from, to] of [['on', astra.id, `${astra.id}-fast`], ['off', `${astra.id}-fast`, astra.id]]) {
+			const id = `llmProvider.speed.${surface}:${direction}:${astra.id}`;
+			const menu = manifest.contributes.menus['chat/input/status'].find(m => m.command === id);
+			assert.ok(menu.when.includes(`chatModelId == '${prefix}${from}'`));
+			icons.push(manifest.contributes.commands.find(c => c.command === id).icon);
+			await actions.get(id)();
+			assert.equal(selected.at(-1).id, prefix + to);
+			assert.equal(selected.at(-1).vendor, vendor);
+		}
+		assert.notEqual(icons[0], icons[1]);
+	}
+	entries = [];
+	await assert.rejects(actions.get(`llmProvider.speed.agent:on:${astra.id}`)(), /Fast/);
+	assert.equal(selected.length, 4);
+});
 await check("schema None capability, labels and default", () => {
 	const prop = buildConfigurationSchema(astra).properties.reasoningEffort;
 	assert.deepEqual(prop.enum, ["low", "medium", "high"]);

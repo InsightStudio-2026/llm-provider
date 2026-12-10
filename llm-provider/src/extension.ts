@@ -22,6 +22,7 @@ import {
 	type StatusSourceId,
 } from "./model_status_bar";
 import { ChatGptStatusTracker, REFRESH_CHATGPT_USAGE_COMMAND } from "./chatgpt_usage";
+import { registerSpeedButtons } from "./chatgpt_speed";
 
 const SECRET_KEY = "deepseekv4.apiKey";
 const MANAGE_COMMAND = "deepseekv4.manage";
@@ -144,16 +145,7 @@ export function activate(context: vscode.ExtensionContext) {
 							u.prompt_cache_hit_tokens ?? 0,
 						),
 		});
-		const refreshSpeedButton = async () => {
-			const ids = (await gpt.listModels()).filter(m => m.serviceTier === "priority")
-				.flatMap(m => [m.id, m.apiModel, `${VENDOR}/${m.id}`, `${VENDOR}/${m.apiModel}`]);
-			await vscode.commands.executeCommand("setContext", "llmProvider.fastPickerModels", ids);
-		};
-		const updateSpeedButton = () => { void refreshSpeedButton().catch(error => outputChannel.appendLine(`[fast picker] ${String(error)}`)); };
-		updateSpeedButton();
-		if (gpt.onCatalogChange) { context.subscriptions.push(gpt.onCatalogChange(updateSpeedButton)); }
-		context.subscriptions.push(vscode.commands.registerCommand("llmProvider.chatgpt.pickSpeed", () =>
-			vscode.commands.executeCommand("workbench.action.chat.openModelPicker")));
+		registerSpeedButtons(context, gpt, m => outputChannel.appendLine(m));
 		children.push(
 			new DeepSeekV4ChatModelProvider(
 				gpt,

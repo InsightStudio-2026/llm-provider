@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.87] - 2026-12-09
+
+- Click the bolt to enable Fast on the same GPT model, or the filled check to return to Standard. The action selects the variant without opening a picker or sending a message; its icon follows the host selection.
+
 ## [1.5.86] - 2026-12-09
 
 - GPT speed selection: use the lightning button on supported chat input toolbars, or open the model picker directly. Select the Fast entry to request priority at higher usage, or the original entry for Standard. Both use the same upstream model and support the same reasoning levels. Fast is offered only when advertised by the Codex catalog; there is no global speed switch.
