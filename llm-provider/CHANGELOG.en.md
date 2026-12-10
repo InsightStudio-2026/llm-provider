@@ -2,6 +2,13 @@
 
 # Changelog
 
+## [1.5.84] - 2026-12-09
+
+### Follow-up: ChatGPT subscription client identity synced with official Codex CLI 0.175.0
+
+- **Change** (`src/backend.ts`, `package.json`): the User-Agent version moves from the hardcoded `0.146.0` to a default of `0.175.0` (official release 2026-12-09), with a new `llmProvider.chatgpt.clientVersion` override so it can track future official clients; `originator` still defaults to `codex_cli_rs`.
+- **Investigation re-check** (`docs/OPENAI_SUBSCRIPTION_PLAN.md` §7.4): the 2026-01-01 Terms of Use contain no "subscription credentials only in official clients" clause; official auth docs confirm desktop/CLI/IDE share the local cached login (file or OS keyring) and support OpenAI auth through proxies; codex-rs auth protocol constants are unchanged; GPT-6.2 Astra/Sol are already available via the dynamic models_cache. Own-account, own-quota, human-paced use stays in the same risk class as the Codex CLI — still no explicit endorsement and no ban-free guarantee.
+
 ## [1.5.83] - 2026-12-09
 
 ### Added: Qwen backend support for the new official flagship `qwen4-max` (text generation + reasoning + vision)

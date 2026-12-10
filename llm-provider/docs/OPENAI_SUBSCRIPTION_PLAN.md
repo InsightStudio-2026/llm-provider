@@ -783,6 +783,33 @@ warning 模式），tooltip 指引"Codex 桌面端或 codex login 登录"，
   （同凭据）；`codex login` 重登后本适配器自动恢复；**不在代码内
   保留自动兜底开关**。
 
+### 7.4 复核（2026-12-09，官方文档 / 源码 / changelog 三通道）
+
+- **条款**：2026-01-01 生效版 Terms of Use 红线为凭据共享、绕限速/
+  保护措施、逆向、自动提取数据、转售分发服务；**无**“订阅凭据仅限
+  官方客户端”或“禁止第三方客户端”明文。自有账号、自有本机凭据、
+  官方开源客户端同款协议、消耗自己配额 → 与 codex CLI 同风险类；
+  “非官方客户端消费订阅”仍无明确背书，灰区维持 §7.3 原裁决。
+- **官方文档姿态**：learn.chatgpt.com/docs/auth 明确桌面/CLI/IDE
+  共享缓存登录态（`~/.codex/auth.json` 或 OS keyring），新增
+  `cli_auth_credentials_store`（file/keyring/auto/ephemeral）与
+  `requires_openai_auth`（官方支持经 LLM 代理使用 OpenAI 认证）。
+  本机实测为 file 存储且桌面端持续刷新 auth.json（2026-12-09）。
+- **协议未变**：codex-rs main 的 CLIENT_ID、refresh JSON 体、
+  `auth.openai.com/oauth/token`、8min/5min 刷新窗口、
+  `DEFAULT_ORIGINATOR=codex_cli_rs` 均与 §2 一致。新增 agent
+  identity / workload identity 为企业/managed 可选层，个人订阅
+  文件凭据路径不受影响。
+- **客户端跟进**：官方 CLI 0.175.0（2026-12-09）。本扩展 UA 版本
+  由硬编码 0.146.0 升为默认 0.175.0，并新增
+  `llmProvider.chatgpt.clientVersion` 覆盖项以便随官方更新。
+- **模型供给**：GPT-6.2 Astra/Sol（2026-11-17 发布）已在本机
+  models_cache.json（2026-12-09 刷新）中，动态目录直接可用；
+  gpt-5.6/5.5 进入退役流程（retirement_at → 警告文案）。
+- **封号信号**：openai/codex issues 近期 403 多为 Cloud/Work/
+  WebSocket/Cloudflare 功能故障，未见“复用本机登录态即封号”的
+  集中报告；与 AGY 社区 12 月初封号潮不同类。无免封号保证。
+
 ## 8. 开放问题
 
 1. ~~instructions 注入点位置~~ **已关闭（2026-09-08）**：

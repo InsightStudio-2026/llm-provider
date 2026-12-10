@@ -4,6 +4,13 @@
 
 以下按版本说明新增、修复和兼容性变化。早期长篇探测过程与源码级论证保留在英文版本中，方便追溯。历史模型额度、服务行为和价格描述反映当时的验证，不代表当前服务承诺；已被后续版本更正的结论会明确注明。
 
+## [1.5.84] - 2026-12-09
+
+### 跟进：ChatGPT 订阅通道客户端身份与官方 Codex CLI 0.175.0 同步
+
+- **改动**（[backend.ts](src/backend.ts)、[package.json](package.json)）：User-Agent 版本由硬编码 `0.146.0` 升为默认 `0.175.0`（官方 2026-12-09 发布），新增 `llmProvider.chatgpt.clientVersion` 覆盖项便于随官方客户端更新；`originator` 默认仍为 `codex_cli_rs`。
+- **调查复核**（[OPENAI_SUBSCRIPTION_PLAN.md](docs/OPENAI_SUBSCRIPTION_PLAN.md) §7.4）：2026-01-01 版条款无“订阅凭据仅限官方客户端”明文；官方 auth 文档确认桌面/CLI/IDE 共享本机登录态并支持 keyring/auto 存储与经代理的 OpenAI 认证；codex-rs 认证协议常量未变；GPT-6.2 Astra/Sol 经动态 models_cache 已可用。自有账号自有配额、人类节奏使用与 codex CLI 同风险类，仍无官方明确背书与免封号保证。
+
 ## [1.5.83] - 2026-12-09
 
 ### 新增：Qwen 后端接入官方新旗舰 `qwen4-max`（文本生成 + 推理 + 视觉理解）

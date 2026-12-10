@@ -512,6 +512,10 @@
       "type": "string",
       "default": ""
     },
+    "llmProvider.chatgpt.clientVersion": {
+      "type": "string",
+      "default": ""
+    },
     "llmProvider.chatgpt.surfaceThinkingNarration": {
       "type": "boolean",
       "default": true

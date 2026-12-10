@@ -3,7 +3,7 @@
   "publisher": "InsightStudio-2026",
   "displayName": "LLM Provider",
   "description": "在 GitHub Copilot Chat 中使用 DeepSeek V4、ChatGPT，以及可选的 Qwen 国内 Token 套餐和 GLM 国内 Coding 套餐模型。",
-  "version": "1.5.83",
+  "version": "1.5.84",
   "icon": "assets/icon.png",
   "author": {
     "name": "Insight Studio",
@@ -986,6 +986,11 @@
           "type": "string",
           "default": "",
           "markdownDescription": "覆盖 `originator` 请求头；默认值为官方 CLI 使用的 `codex_cli_rs`。"
+        },
+        "llmProvider.chatgpt.clientVersion": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "覆盖 User-Agent 中的客户端版本号；留空时使用与官方 Codex CLI 同步的默认版本（当前 0.175.0）。官方客户端发布新版本后可在此跟进。"
         },
         "llmProvider.chatgpt.surfaceThinkingNarration": {
           "type": "boolean",

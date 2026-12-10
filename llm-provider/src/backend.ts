@@ -683,6 +683,11 @@ const CHATGPT_RESPONSES_ENDPOINT = "https://chatgpt.com/backend-api/codex/respon
 /** Default originator header (codex-rs default; low-profile principle). */
 const DEFAULT_ORIGINATOR = "codex_cli_rs";
 
+/** Client version advertised in the User-Agent, kept in step with the
+ * official Codex CLI release cadence (rust-v0.175.0, 2026-12-09). Overridable
+ * via llmProvider.chatgpt.clientVersion when OpenAI ships a newer client. */
+const DEFAULT_CLIENT_VERSION = "0.175.0";
+
 /** ChatGPT settings namespace (§5.1: sub-namespace of deepseekv4). */
 function chatgptConfig(): vscode.WorkspaceConfiguration {
 	return vscode.workspace.getConfiguration("llmProvider.chatgpt");
@@ -851,7 +856,7 @@ export function createChatGptDescriptor(
 				Authorization: `Bearer ${material.token}`,
 				"ChatGPT-Account-ID": material.accountId ?? "",
 				originator,
-				"User-Agent": `${originator}/0.146.0 (Windows 11; x86_64)`,
+				"User-Agent": `${originator}/${chatgptConfig().get<string>("clientVersion") || DEFAULT_CLIENT_VERSION} (Windows 11; x86_64)`,
 			};
 		},
 
