@@ -142,7 +142,7 @@ export function activate(context: vscode.ExtensionContext) {
 						chatgptStatus.recordTurnUsage(
 							u.prompt_tokens ?? 0,
 							u.completion_tokens ?? 0,
-							u.prompt_cache_hit_tokens ?? 0,
+							u.prompt_cache_hit_tokens,
 						),
 		});
 		registerSpeedButtons(context, gpt, m => outputChannel.appendLine(m));

@@ -20,6 +20,7 @@ const vscode = {
 	LanguageModelToolCallPart: class { constructor(callId, name, input) { this.callId = callId; this.name = name; this.input = input; } },
 	LanguageModelChatMessageRole: { User: 1, Assistant: 2 },
 	LanguageModelChatToolMode: { Required: 2 },
+	LanguageModelDataPart: { json: (value, mimeType) => ({ value, mimeType }) },
 	window: { showErrorMessage: async () => undefined, showWarningMessage: async () => undefined },
 };
 const authMock = {
@@ -30,6 +31,7 @@ const authMock = {
 };
 let sent = [];
 let streamMode = "normal";
+let responsesUsage;
 const skillCases = [
 	["skill", { skill: "fixture-skill", server: "", uri: "" }, { skill: "fixture-skill" }],
 	["skill", { skill: "", server: "fixture-server", uri: "fixture-uri" }, { server: "fixture-server", uri: "fixture-uri" }],
@@ -43,6 +45,10 @@ async function mockFetch(url, init) {
 	let sse = url.endsWith("/responses")
 		? 'data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
 		: 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+	if (responsesUsage && url.endsWith("/responses")) {
+		const completed = { type: "response.completed", response: { usage: responsesUsage } };
+		sse = `data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: ${JSON.stringify(completed)}\n\n`;
+	}
 	if (streamMode === "no-newline") sse = sse.trimEnd();
 	if (streamMode === "unterminated") sse = 'data: {"type":"response.output_text.delta","delta":"ok"}\n\n';
 	if (streamMode === "failed") sse = 'data: {"type":"response.failed","response":{"error":{"message":"fixture failure"}}}\n\n';
@@ -52,6 +58,7 @@ async function mockFetch(url, init) {
 		if (streamMode === "bad-tool") item.arguments = "{broken";
 		const events = [
 			{ type: "response.output_text.delta", delta: "ok" },
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_tool", summary_index: 0, delta: "**Heading**" },
 			{ type: "response.function_call_arguments.delta", item_id: "item-1", delta: '{"path":' },
 			{ type: "response.function_call_arguments.delta", item_id: "item-1", delta: '"src"}' },
 			{ type: "response.output_item.done", item },
@@ -226,6 +233,30 @@ await check("Fast and Standard turns preserve model and effort without sharing a
 	assert.equal(quick.reasoning.effort, "high");
 	assert.deepEqual(standard.reasoning, quick.reasoning);
 });
+await check("GPT routing key is stable across turns, isolated across conversations and optional", async () => {
+	const wire = async id => (await request(gpt, astra, 'main-agent', { modelOptions: { _conversationId: id } })).body;
+	const a = await wire('fixture-session-a');
+	assert.match(a.prompt_cache_key, /^[0-9a-f]{64}$/);
+	assert.equal((await wire('fixture-session-a')).prompt_cache_key, a.prompt_cache_key);
+	assert.notEqual((await wire('fixture-session-b')).prompt_cache_key, a.prompt_cache_key);
+	assert.ok(!Object.hasOwn(await wire(undefined), 'prompt_cache_key'));
+	const get = vscode.workspace.getConfiguration;
+	try {
+		vscode.workspace.getConfiguration = ns => ns === 'llmProvider.chatgpt' ? { get: (k, fallback) => k === 'usePromptCacheKey' ? false : fallback } : get(ns);
+		const off = await wire('fixture-session-a');
+		const { prompt_cache_key, ...expected } = a;
+		assert.deepEqual(off, expected);
+	} finally { vscode.workspace.getConfiguration = get; }
+});
+await check("prefix diagnostics isolate sessions and distinguish additions from earlier edits", () => {
+	const tracker = new (load('chatgpt_cache').PrefixDiagnostics)();
+	const b = { instructions: 'private', tools: ['tool'], input: ['a'] };
+	assert.equal(tracker.compare('a', b), 'baseline');
+	assert.equal(tracker.compare('b', b), 'baseline');
+	assert.equal(tracker.compare('a', { ...b, input: ['a','b'] }), 'input append-only');
+	assert.equal(tracker.compare('a', { instructions: 'other', tools: [], input: ['a','c'] }), 'instructions; tools; input changed at 1');
+	tracker.clear(); assert.equal(tracker.compare('a', b), 'baseline');
+});
 await check("Lightning button selects the matching variant directly, with host-driven on/off icons", async () => {
 	const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 	const actions = new Map();
@@ -277,6 +308,38 @@ await check("stream guard: GPT silence-based idle, DeepSeek keeps the default", 
 	assert.equal(deepseek.streamIdleTimeout, undefined);
 });
 const dsVariant = await deepseek.findVariant("deepseek-v4-pro");
+await check("Responses cache usage preserves a missing count vs zero for GPT only", async () => {
+	const previousProtocol = protocol;
+	const recorded = [];
+	const backend = createChatGptDescriptor({ log() {}, onUsage: (usage) => recorded.push(usage) });
+	const basicUsage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 };
+	const zeroCacheUsage = { ...basicUsage, prompt_tokens_details: { cached_tokens: 0 } };
+	try {
+		responsesUsage = { input_tokens: 100, output_tokens: 20 };
+		const missing = await request(backend, astra, "main-agent", {});
+		assert.equal(Object.hasOwn(recorded[0], "prompt_cache_hit_tokens"), false);
+		assert.equal(missing.snapshot.apiCacheHitTokens, undefined);
+		assert.equal(missing.snapshot.apiCacheMissTokens, undefined);
+		assert.deepEqual(missing.parts.find((part) => part.mimeType === "usage").value, basicUsage);
+
+		protocol = "responses";
+		const legacy = await request(deepseek, dsVariant, "main-agent", {});
+		assert.equal(legacy.snapshot.apiCacheHitTokens, 0);
+		assert.equal(legacy.snapshot.apiCacheMissTokens, 100);
+		assert.deepEqual(legacy.parts.find((part) => part.mimeType === "usage").value, zeroCacheUsage);
+
+		responsesUsage.input_tokens_details = { cached_tokens: 0 };
+		const explicitZero = await request(backend, astra, "main-agent", {});
+		assert.equal(recorded[1].prompt_cache_hit_tokens, 0);
+		assert.equal(explicitZero.snapshot.apiCacheHitTokens, 0);
+		assert.equal(explicitZero.snapshot.apiCacheMissTokens, 100);
+		assert.deepEqual(explicitZero.parts.find((part) => part.mimeType === "usage").value, zeroCacheUsage);
+	} finally {
+		responsesUsage = undefined;
+		protocol = previousProtocol;
+		backend.dispose?.();
+	}
+});
 for (const wireProtocol of ["chat-completions", "responses"]) {
 	protocol = wireProtocol;
 	for (const [label, kind, override, picker, expected] of [
@@ -329,6 +392,8 @@ for (const mode of ["tool-item-id", "duplicate-tool", "bad-tool"]) {
 				const { parts } = await request(gpt, astra, "main-agent", {});
 				const calls = parts.filter(part => part instanceof vscode.LanguageModelToolCallPart);
 				assert.equal(calls.length, 1); assert.equal(calls[0].callId, "call-1"); assert.deepEqual(calls[0].input, { path: "src" });
+				const beforeTool = parts.slice(0, parts.indexOf(calls[0]));
+				assert.equal(beforeTool.filter(p => p instanceof vscode.LanguageModelThinkingPart).map(p => p.value).join(''), '**Heading**\n\n');
 			}
 		} finally { streamMode = "normal"; }
 	});

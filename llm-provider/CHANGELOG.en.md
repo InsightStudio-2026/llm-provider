@@ -2,6 +2,14 @@
 
 # Changelog
 
+## [1.5.89] - 2026-12-09
+
+- GPT cache: optional session-derived routing key, reported-vs-unknown usage coverage, and opt-in local prefix diagnostics without logging prompt content or rewriting message order.
+
+## [1.5.88] - 2026-12-09
+
+- Preserve GPT summary paragraph boundaries before tool calls, interpret quota percentages correctly, and show the weighted cached-input share in the window tooltip.
+
 ## [1.5.87] - 2026-12-09
 
 - Click the bolt to enable Fast on the same GPT model, or the filled check to return to Standard. The action selects the variant without opening a picker or sending a message; its icon follows the host selection.

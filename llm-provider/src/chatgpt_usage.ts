@@ -36,7 +36,8 @@ function parseWindow(raw: unknown, nowMs: number): ChatGptRateLimitWindow | unde
 	const remainingRaw = record["remaining_percent"] ?? record["remainingPercent"];
 	let usedPercent: number | undefined;
 	if (typeof usedRaw === "number" && Number.isFinite(usedRaw)) {
-		usedPercent = Math.max(0, Math.min(100, usedRaw <= 1 && usedRaw > 0 && remainingRaw === undefined ? usedRaw * 100 : usedRaw));
+		// /wham/usage reports percentage points: 1 means 1% used, not 100%.
+		usedPercent = Math.max(0, Math.min(100, usedRaw));
 	} else if (typeof remainingRaw === "number" && Number.isFinite(remainingRaw)) {
 		usedPercent = Math.max(0, Math.min(100, 100 - remainingRaw));
 	}
@@ -92,6 +93,10 @@ export function parseChatGptUsage(body: unknown, nowMs = Date.now()): ChatGptUsa
 	};
 }
 
+function tokenCount(value: number): number {
+	return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
 export class ChatGptStatusTracker implements vscode.Disposable {
 	private readonly item: vscode.StatusBarItem;
 	private readonly auth: ChatGptAuthManager;
@@ -100,6 +105,8 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 	private sessionRequests = 0;
 	private sessionPromptTokens = 0;
 	private sessionCompletionTokens = 0;
+	private sessionCacheKnownRequests = 0;
+	private sessionCacheKnownPromptTokens = 0;
 	private sessionCachedTokens = 0;
 
 	constructor(private readonly log?: (message: string) => void) {
@@ -115,11 +122,16 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		this.render();
 	}
 
-	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens = 0): void {
+	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens?: number): void {
+		const input = tokenCount(promptTokens);
 		this.sessionRequests += 1;
-		this.sessionPromptTokens += Math.max(0, promptTokens);
-		this.sessionCompletionTokens += Math.max(0, completionTokens);
-		this.sessionCachedTokens += Math.max(0, cachedTokens);
+		this.sessionPromptTokens += input;
+		this.sessionCompletionTokens += tokenCount(completionTokens);
+		if (cachedTokens !== undefined && Number.isFinite(cachedTokens)) {
+			this.sessionCacheKnownRequests += 1;
+			this.sessionCacheKnownPromptTokens += input;
+			this.sessionCachedTokens += Math.min(input, tokenCount(cachedTokens));
+		}
 		this.render();
 	}
 
@@ -215,8 +227,15 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 			md.appendMarkdown(`**Credits 余额**：${creditText}\n\n`);
 		}
 		if (this.sessionRequests > 0) {
+			const cacheHitRate = this.sessionCacheKnownPromptTokens > 0
+				? `（${((this.sessionCachedTokens / this.sessionCacheKnownPromptTokens) * 100).toFixed(1)}%）`
+				: "";
+			const cacheHits = this.sessionCacheKnownRequests > 0 ? this.sessionCachedTokens.toLocaleString() + cacheHitRate : "未知";
+			const unknownRequests = this.sessionRequests - this.sessionCacheKnownRequests;
+			const unknownInput = this.sessionPromptTokens - this.sessionCacheKnownPromptTokens;
 			md.appendMarkdown(
-				`**本窗口会话统计**：${this.sessionRequests} 次请求 · 输入 ${this.sessionPromptTokens.toLocaleString()} · 输出 ${this.sessionCompletionTokens.toLocaleString()} · 缓存命中 ${this.sessionCachedTokens.toLocaleString()}\n\n`,
+				`**本窗口会话统计**：${this.sessionRequests} 次请求 · 输入 ${this.sessionPromptTokens.toLocaleString()} · 输出 ${this.sessionCompletionTokens.toLocaleString()} · 缓存命中 ${cacheHits}\n\n` +
+				`**缓存数据覆盖**：已知 ${this.sessionCacheKnownRequests} 次请求（输入 ${this.sessionCacheKnownPromptTokens.toLocaleString()}） · 未知 ${unknownRequests} 次请求（输入 ${unknownInput.toLocaleString()}）\n\n`,
 			);
 		}
 		if (!this.summary?.primaryWindow && !this.summary?.secondaryWindow) {

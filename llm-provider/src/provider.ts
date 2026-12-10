@@ -1744,7 +1744,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
             // URLs redacted to a length marker. Used to compare against the
             // standalone probe script when a failure only reproduces through
             // the extension (multi-turn shape, parameter interactions, …).
-            if (imageCount > 0) {
+            if (imageCount > 0 && this.backend.vendor === "deepseek-v4") {
                 const dump = openaiMessages.map((m) => ({
                     role: m.role,
                     name: m.name !== undefined ? String(m.name) : undefined,
@@ -1764,7 +1764,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			// Backend request-body post-pass (GPT: store:false +
 			// reasoning.summary:'auto'; DeepSeek: identity — the wire bytes
 			// are unchanged for the DeepSeek path).
-			const finalBody = this.backend.transformRequestBody(requestBody, variant);
+			const finalBody = this.backend.transformRequestBody(requestBody, variant, options.modelOptions?._conversationId);
 			const streamIdleTimeoutMs = this.backend.streamIdleTimeout?.(variant);
 
 			if (auth.configurationId !== undefined && auth.configurationId !== this.backend.configurationId) {
@@ -1900,12 +1900,14 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				}
 				this._sessionRequestCount += 1;
 				const promptTotal = usage.prompt_tokens ?? 0;
-				const cacheHit = usage.prompt_cache_hit_tokens ?? 0;
-				const cacheHitPct = promptTotal > 0 ? (cacheHit / promptTotal) * 100 : 0;
+				const preserveUnknown = protocol === "responses" && this.backend.preserveUnknownResponsesCacheUsage;
+				const cacheHit = usage.prompt_cache_hit_tokens ?? (preserveUnknown ? undefined : 0);
+				const cacheMiss = usage.prompt_cache_miss_tokens ?? (cacheHit === undefined ? undefined : Math.max(0, promptTotal - cacheHit));
+				const currHitRate = cacheHit === undefined ? undefined : promptTotal > 0 ? cacheHit / promptTotal : 0;
 
 				// Publish authoritative API values to the shared snapshot.
 				// `usage.prompt_cache_miss_tokens` is computed defensively
-				// here too in case the server omits it (older API behaviour).
+				// when the cache hit count is known or the backend uses the legacy zero fallback.
 				// Snapshot is the single source of truth for per-turn token
 				// counts — tooltip, status bar, and webview all read from it.
 				this.contextUsage.updateFromApi({
@@ -1917,7 +1919,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 					apiPromptTokens: promptTotal,
 					apiCompletionTokens: usage.completion_tokens ?? 0,
 					apiCacheHitTokens: cacheHit,
-					apiCacheMissTokens: usage.prompt_cache_miss_tokens ?? Math.max(0, promptTotal - cacheHit),
+					apiCacheMissTokens: cacheMiss,
 					apiReasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
 				});
 
@@ -1947,7 +1949,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 									prompt_tokens: promptTotal,
 									completion_tokens: completion,
 									total_tokens: promptTotal + completion,
-									prompt_tokens_details: { cached_tokens: cacheHit },
+									...(cacheHit === undefined ? {} : { prompt_tokens_details: { cached_tokens: cacheHit } }),
 								},
 								"usage",
 							),
@@ -1958,8 +1960,6 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 						error: e instanceof Error ? e.message : String(e),
 					});
 				}
-
-				const currHitRate = promptTotal > 0 ? cacheHit / promptTotal : 0;
 
 				// Issue #19: peak tracking and the breakdown warning consider
 				// REAL conversation turns only. Copilot's auxiliary requests
@@ -1972,7 +1972,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				// was perfectly healthy. (The contextUsage snapshot above is
 				// deliberately NOT gated: the status-bar "last turn" row shows
 				// the raw truth of whatever request ran last.)
-				if (isRealTurn) {
+				if (isRealTurn && currHitRate !== undefined) {
 					this._peakCacheHitRate = Math.max(this._peakCacheHitRate ?? 0, currHitRate);
 
 					// Detect prompt-cache breakdown caused by local reasoning-cache
@@ -2008,8 +2008,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				this.log("usage", {
 					prompt: promptTotal,
 					cache_hit: cacheHit,
-					cache_miss: usage.prompt_cache_miss_tokens ?? Math.max(0, promptTotal - cacheHit),
-					cache_hit_pct: cacheHitPct.toFixed(1) + "%",
+					cache_miss: cacheMiss,
+					cache_hit_pct: currHitRate === undefined ? undefined : (currHitRate * 100).toFixed(1) + "%",
 					completion: usage.completion_tokens ?? 0,
 					reasoning: usage.completion_tokens_details?.reasoning_tokens ?? 0,
 					chars_per_token: this._charsPerToken.toFixed(2),
@@ -2399,6 +2399,11 @@ const parsed = parseResponsesEventLine(line);
 								// path). Unknown names pass through unchanged.
 								const hostName = ctx.wireNameToHost.get(name) ?? name;
 								const id = callId;
+								// The harness can concatenate thinking from separate tool turns. End the
+								// outgoing paragraph while its thinking part is still active.
+								if (this.backend.separateSummaryHeadings && lastSummaryKey !== undefined && ctx.activeThinkingId && !ctx.reasoning.endsWith("\n\n")) {
+									this.emitReasoningChunk(ctx, ctx.reasoning.endsWith("\n") ? "\n" : "\n\n", progress);
+								}
 								ctx.activeThinkingId = undefined;
 								const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value) ?? parsedArgs.value;
 								progress.report(new vscode.LanguageModelToolCallPart(id, hostName, args));

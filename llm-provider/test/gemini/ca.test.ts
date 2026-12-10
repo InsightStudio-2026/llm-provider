@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
-import { LanguageModelDataPart, LanguageModelTextPart, LanguageModelThinkingPart, LanguageModelToolCallPart, __clearConfigurationValues, __getOpenedExternal, __getWindowMessages, __resetCommandState, __setConfigurationValue } from '../glm/support/vscode.mock';
+import { LanguageModelDataPart, LanguageModelTextPart, LanguageModelThinkingPart, LanguageModelToolCallPart, __clearConfigurationValues, __getLastStatusBarItem, __getOpenedExternal, __getWindowMessages, __resetCommandState, __setConfigurationValue } from '../glm/support/vscode.mock';
 import { GeminiSubscriptionAuth } from '../../src/gemini/ca_auth';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { CodeAssistClient, applyPartialArgs, nodeHttpsStreamPost, parseQuotaSummary, type CaStreamCallbacks } from '../../src/gemini/ca_client';
-import { parseChatGptUsage } from '../../src/chatgpt_usage';
+import { ChatGptAuthManager } from '../../src/chatgpt_auth';
+import { ChatGptStatusTracker, parseChatGptUsage } from '../../src/chatgpt_usage';
 import { ModelStatusBar, createSourceStatusItem, installModelStatusBar } from '../../src/model_status_bar';
 import { applyDiscovery, buildQuotaModelIndex, intersectWithQuota, normalizeCaModelId, prettifyBaseId, resolveWireCandidates, resolveWireModel, splitTierSuffix, stripThinkingSuffix } from '../../src/gemini/ca_catalog';
 import { estimateFromContents, flattenToolTurns } from '../../src/gemini/convert';
@@ -2388,6 +2389,47 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 		expect(gpt.primaryWindow?.remainingPercent).toBe(82);
 		expect(gpt.secondaryWindow?.remainingPercent).toBe(58);
 		expect(gpt.credits?.balance).toBe('25.00');
+	});
+
+	it('treats 1% ChatGPT quota use as near-full allowance and preserves a real 0% remaining', async () => {
+		const auth = { token: 'mock-token', accountId: 'mock-account', refreshToken: undefined, exp: undefined };
+		vi.spyOn(ChatGptAuthManager.prototype, 'tryRead').mockReturnValue(auth);
+		vi.spyOn(ChatGptAuthManager.prototype, 'ensureFreshAsync').mockResolvedValue(auth);
+		const tracker = new ChatGptStatusTracker();
+		try {
+			const fetchMock = vi.fn()
+				.mockResolvedValueOnce(Response.json({ rate_limit: { primary_window: { used_percent: 1 } } }))
+				.mockResolvedValueOnce(Response.json({ rate_limit: { primary_window: { used_percent: 100 } } }));
+			globalThis.fetch = fetchMock;
+			await tracker.refresh();
+			expect(__getLastStatusBarItem()?.text).toBe('$(hubot) GPT 5h 99%');
+			await tracker.refresh();
+			expect(__getLastStatusBarItem()?.text).toBe('$(hubot) GPT 5h 0%');
+		} finally {
+			tracker.dispose();
+		}
+	});
+
+	it('shows a session cache hit rate weighted by input tokens, bounded per turn', () => {
+		vi.spyOn(ChatGptAuthManager.prototype, 'tryRead').mockReturnValue({
+			token: 'mock-token', accountId: 'mock-account', refreshToken: undefined, exp: undefined,
+		});
+		const tracker = new ChatGptStatusTracker();
+		try {
+			const tooltip = () => (__getLastStatusBarItem()?.tooltip as vscode.MarkdownString).value;
+			tracker.recordTurnUsage(60, 100);
+			expect(tooltip()).toContain('缓存命中 未知');
+			expect(tooltip()).toContain('已知 0 次请求（输入 0） · 未知 1 次请求（输入 60）');
+			tracker.recordTurnUsage(0, 100, 30);
+			expect(tooltip()).not.toContain('缓存命中 0（');
+			tracker.recordTurnUsage(90, 100, 0);
+			expect(tooltip()).toContain('缓存命中 0（0.0%）');
+			tracker.recordTurnUsage(30, 100, 60);
+			expect(tooltip()).toContain('4 次请求 · 输入 180 · 输出 400 · 缓存命中 30（25.0%）');
+			expect(tooltip()).toContain('已知 3 次请求（输入 120） · 未知 1 次请求（输入 60）');
+		} finally {
+			tracker.dispose();
+		}
 	});
 
 	it('synthesizes the 5-tab hover switcher and switches the shared status bar across all 5 vendors', async () => {

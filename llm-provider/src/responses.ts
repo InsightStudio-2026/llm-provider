@@ -418,13 +418,15 @@ export function applyChatGptRequestBodyHooks(
 export function mapResponsesUsage(u: ResponsesUsage): CCUsageShape {
 	const input = u.input_tokens ?? 0;
 	const output = u.output_tokens ?? 0;
-	const cached = u.input_tokens_details?.cached_tokens ?? 0;
+	const cached = u.input_tokens_details?.cached_tokens ?? undefined;
 	return {
 		prompt_tokens: input,
 		completion_tokens: output,
 		total_tokens: u.total_tokens ?? input + output,
-		prompt_cache_hit_tokens: cached,
-		prompt_cache_miss_tokens: Math.max(0, input - cached),
+		...(cached === undefined ? {} : {
+			prompt_cache_hit_tokens: cached,
+			prompt_cache_miss_tokens: Math.max(0, input - cached),
+		}),
 		completion_tokens_details: {
 			reasoning_tokens: u.output_tokens_details?.reasoning_tokens ?? 0,
 		},

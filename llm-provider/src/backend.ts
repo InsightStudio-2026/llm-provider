@@ -25,6 +25,7 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
+import { conversationCacheKey, PrefixDiagnostics } from "./chatgpt_cache";
 import type { ModelBillingFacts } from "./model_description";
 import { applyChatGptRequestBodyHooks } from "./responses";
 import type { RequestKind } from "./request_kind";
@@ -122,6 +123,8 @@ export interface BackendDescriptor {
 	createChatNormalizer?(): { normalize(chunk: Record<string, unknown>): Record<string, unknown>; finish(): Record<string, unknown> };
 	recordEstimatedUsage?(variant: CatalogEntry, auth: AuthMaterial, inputTokens: number, outputText: string, reasoning: string): void;
 	recordUsage?(variant: CatalogEntry, auth: AuthMaterial, usage: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }): void;
+	/** Leave unreported Responses cache counts unknown in host usage. */
+	readonly preserveUnknownResponsesCacheUsage?: boolean;
 	readonly nonThinkingOutputLimit?: number;
 	estimateTokens?(text: string): number;
 	estimateImageTokens?(bytes: number): number;
@@ -183,6 +186,7 @@ export interface BackendDescriptor {
 	transformRequestBody(
 		body: Record<string, unknown>,
 		variant: CatalogEntry,
+		conversationId?: unknown,
 	): Record<string, unknown>;
 
 	// ---- Reasoning effort ----
@@ -741,6 +745,7 @@ export interface CreateChatGptDescriptorOptions {
 export function createChatGptDescriptor(
 	opts: CreateChatGptDescriptorOptions,
 ): BackendDescriptor {
+	const diagnostics = new PrefixDiagnostics();
 	const auth = new ChatGptAuthManager({
 		authPath: () => chatgptAuthPath(),
 		autoRefresh: () => chatgptConfig().get<boolean>("autoRefreshToken", true),
@@ -866,6 +871,7 @@ export function createChatGptDescriptor(
 		// The codex endpoint rejects CC-shaped bodies — lock the protocol
 		// regardless of the global apiProtocol setting.
 		forceProtocol: "responses",
+		preserveUnknownResponsesCacheUsage: true,
 
 		buildHeaders(material: AuthMaterial, _userAgent: string) {
 			// Low-profile principle (§7.3): mirror the official CLI header set —
@@ -885,7 +891,19 @@ export function createChatGptDescriptor(
 		transformRequestBody(
 			body: Record<string, unknown>,
 			variant: CatalogEntry,
+			conversationId?: unknown,
 		): Record<string, unknown> {
+			const key = conversationCacheKey(conversationId);
+			const config = chatgptConfig();
+			if (key && config.get<boolean>('usePromptCacheKey', true)) { body.prompt_cache_key = key; }
+			if (!config.get<boolean>('diagnoseCachePrefix', false)) {
+				diagnostics.clear();
+			} else if (key) {
+				const change = diagnostics.compare(`${key}:${variant.id}`, body);
+				opts.log(`[cache.prefix] ${change}; routingKey=${body.prompt_cache_key !== undefined}`);
+			} else {
+				opts.log('[cache.prefix] no conversation id; comparison skipped');
+			}
 			// Probe-frozen contract (§2.2) — pure hook in responses.ts so the
 			// unit harness can assert both directions (GPT carries the fields,
 			// DeepSeek never does).

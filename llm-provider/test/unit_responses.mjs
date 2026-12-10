@@ -328,12 +328,23 @@ console.log("Case 8: mapResponsesUsage");
 		prompt_cache_miss_tokens: 400,
 		completion_tokens_details: { reasoning_tokens: 200 },
 	});
-	assertDeep("missing fields default to 0", mapResponsesUsage({}), {
+	assertDeep("missing non-cache fields default to 0", mapResponsesUsage({}), {
 		prompt_tokens: 0,
 		completion_tokens: 0,
 		total_tokens: 0,
-		prompt_cache_hit_tokens: 0,
-		prompt_cache_miss_tokens: 0,
+		completion_tokens_details: { reasoning_tokens: 0 },
+	});
+	assertDeep("cache details without a count do not imply zero", mapResponsesUsage({
+		input_tokens: 100, output_tokens: 20, input_tokens_details: {},
+	}), {
+		prompt_tokens: 100, completion_tokens: 20, total_tokens: 120,
+		completion_tokens_details: { reasoning_tokens: 0 },
+	});
+	assertDeep("explicit zero cache hits imply all input was missed", mapResponsesUsage({
+		input_tokens: 100, output_tokens: 20, input_tokens_details: { cached_tokens: 0 },
+	}), {
+		prompt_tokens: 100, completion_tokens: 20, total_tokens: 120,
+		prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100,
 		completion_tokens_details: { reasoning_tokens: 0 },
 	});
 }
