@@ -23,7 +23,6 @@
  */
 
 import * as vscode from "vscode";
-import * as fs from "node:fs";
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { conversationCacheKey, PrefixDiagnostics } from "./chatgpt_cache";
 import type { ModelBillingFacts } from "./model_description";
@@ -34,7 +33,7 @@ import { MAX_TOOLS_PER_REQUEST } from "./tool_limit";
 import {
 	defaultCodexHome,
 	defaultModelsCachePath,
-	loadChatGptCatalog,
+	createCatalogReader,
 } from "./chatgpt_catalog";
 
 /** Auth material: the minimal common face across backends. */
@@ -752,37 +751,8 @@ export function createChatGptDescriptor(
 		log: opts.log,
 	});
 
-	let catalogCache: ReturnType<typeof loadChatGptCatalog> | undefined;
-	let cacheStamp: string | undefined;
-	/** Cheap identity stamp of the cache file: path + mtime + size. The
-	 * codex app writes it atomically (tmp + rename), so any real change
-	 * moves at least one of the two; embedding the path also invalidates
-	 * when the operator repoints `modelsCachePath` in settings. */
-	const stampOf = (p: string): string => {
-		try {
-			const st = fs.statSync(p);
-			return `${p}:${st.mtimeMs}:${st.size}`;
-		} catch {
-			return `${p}:-`;
-		}
-	};
-	/** Lazy-load with invalidation. The codex desktop app / CLI rewrites
-	 * models_cache.json whenever the server catalog changes — we watched
-	 * gpt-6-astra appear and vanish within minutes. The old `??=` memo
-	 * meant such changes never reached the picker until a window reload
-	 * (audit F-4). A stat per call is negligible next to the readFileSync
-	 * the reload itself does, and callers are low-frequency (picker pulls,
-	 * request routing). */
-	const catalog = (): ReturnType<typeof loadChatGptCatalog> => {
-		const p = chatgptModelsCachePath();
-		const s = stampOf(p);
-		if (catalogCache && s === cacheStamp) {
-			return catalogCache;
-		}
-		catalogCache = loadChatGptCatalog(p);
-		cacheStamp = s;
-		return catalogCache;
-	};
+	const readCatalog = createCatalogReader(opts.log);
+	const catalog = () => readCatalog(chatgptModelsCachePath());
 
 	/** Picker-refresh signal: poll the CONSUMED CATALOGUE and fire only when
 	 * the entries we actually render change. The codex client rewrites
@@ -798,11 +768,14 @@ export function createChatGptDescriptor(
 	 * the descriptor has no dispose hook, and firing an emitter whose
 	 * subscriber (the provider) has already disposed is a no-op. */
 	const onCatalogChangeEmitter = new vscode.EventEmitter<void>();
-	const signatureOf = (): string => JSON.stringify(catalog().entries);
-	let lastSignature: string | undefined;
+	const signatureOf = (): string => {
+		const snapshot = catalog();
+		return JSON.stringify([snapshot.entries, snapshot.stale, !!snapshot.retained]);
+	};
+	let lastSignature = signatureOf();
 	const pollTimer = setInterval(() => {
 		const sig = signatureOf();
-		if (lastSignature !== undefined && sig !== lastSignature) {
+		if (sig !== lastSignature) {
 			onCatalogChangeEmitter.fire();
 		}
 		lastSignature = sig;
@@ -848,7 +821,9 @@ export function createChatGptDescriptor(
 		},
 
 		catalogWarning(): string | undefined {
-			return catalog().stale
+			const snapshot = catalog();
+			if (snapshot.retained) { return "Codex catalog temporarily incomplete; retaining last confirmed routes for up to two minutes."; }
+			return snapshot.stale
 				? "Model catalog cache missing or unreadable; showing the built-in fallback list."
 				: undefined;
 		},

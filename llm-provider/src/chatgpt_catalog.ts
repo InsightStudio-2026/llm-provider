@@ -303,8 +303,12 @@ function fromCacheEntry(m: ModelCacheEntry): CatalogEntry | undefined {
 
 export interface CatalogResult {
 	readonly entries: readonly CatalogEntry[];
-	/** True when the static fallback is in effect (cache missing/bad). */
 	readonly stale: boolean;
+	readonly failure?: string;
+	readonly missingTierInfo?: ReadonlySet<string>;
+	/** Rows explicitly present but not listed (visibility hide/private). */
+	readonly withdrawn?: ReadonlySet<string>;
+	readonly retained?: boolean;
 }
 
 /** Attach the pre-built configuration schema to an entry (§2.8). */
@@ -319,30 +323,95 @@ const withSchema = (e: CatalogEntry): CatalogEntry => ({
  * fallback with `stale: true` so the picker can surface a warning.
  */
 export function loadChatGptCatalog(cachePath: string): CatalogResult {
+	let failure = 'empty model list';
 	try {
 		const raw = fs.readFileSync(cachePath, "utf8");
 		const parsed = JSON.parse(raw) as ModelCacheShape;
 		const models = Array.isArray(parsed.models) ? parsed.models : [];
 		const slugs = new Set(models.map(m => m.slug));
+		const missingTierInfo = new Set<string>();
+		const withdrawn = new Set<string>();
+		for (const m of models) { if (typeof m.slug === 'string' && typeof m.visibility === 'string' && m.visibility !== 'list') { withdrawn.add(m.slug); } }
 		const entries = models.flatMap(model => {
 			const entry = fromCacheEntry(model);
 			if (!entry) { return []; }
+			const id = `${entry.id}-fast`;
+			if (!slugs.has(id) && !Array.isArray(model.service_tiers) && !Array.isArray(model.additional_speed_tiers)) { missingTierInfo.add(entry.id); }
 			const supportsFast = Array.isArray(model.service_tiers)
 				? model.service_tiers.some(t => t?.id === "priority")
 				: Array.isArray(model.additional_speed_tiers) && model.additional_speed_tiers.includes("fast");
-			const id = `${entry.id}-fast`;
 			if (!supportsFast || slugs.has(id)) { return [withSchema(entry)]; }
 			// The picker selects the local variant; both variants send the original API slug.
 			return [withSchema(entry), withSchema({ ...entry, id, serviceTier: "priority",
 				displayName: `${entry.displayName} ⚡ Fast（更多额度）` })];
 		});
-		if (entries.length > 0) {
-			return { entries, stale: false };
+		if (entries.length > 0 || (models.length && models.every(m => typeof m.slug === 'string' && typeof m.visibility === 'string'))) {
+			return { entries, stale: false, missingTierInfo, withdrawn };
 		}
-	} catch {
-		// missing file, half-written JSON, permission — fall through
+	} catch (error) {
+		failure = error instanceof SyntaxError ? 'invalid JSON' : (error as NodeJS.ErrnoException)?.code ?? 'invalid catalog';
 	}
-	return { entries: FALLBACK_MODELS.map(withSchema), stale: true };
+	return { entries: FALLBACK_MODELS.map(withSchema), stale: true, failure };
+}
+
+/** Keep only previously advertised routes, for a bounded period starting at the
+ * first inconclusive observation (repeated rewrites must not renew the lease). */
+export function createCatalogReader(log: (message: string) => void, now = Date.now) {
+	// Covers observed multi-minute Codex catalog gaps; requests still need
+	// valid auth, and upstream withdrawal fails the request honestly.
+	const grace = 300_000;
+	let path: string | undefined, stamp: string | undefined, raw: CatalogResult | undefined;
+	let effective: CatalogResult | undefined, nextCheck = 0, lastState = '';
+	const deadlines = new Map<string, number>();
+	return (file: string): CatalogResult => {
+		const t = now();
+		if (file !== path) {
+			path = file; stamp = undefined; raw = effective = undefined; deadlines.clear(); lastState = '';
+		}
+		let current = 'unreadable';
+		try { const s = fs.statSync(file); current = `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`; } catch { /* loader classifies read failures */ }
+		if (raw && current === stamp && t < nextCheck && effective) { return effective; }
+		const expired = [...deadlines.values()].some(d => t >= d);
+		if (raw && current === stamp && !raw.stale && !expired && effective) { return effective; }
+		if (!raw || current !== stamp || raw.stale) { raw = loadChatGptCatalog(file); stamp = current; }
+		const previous = effective?.entries ?? [];
+		const snapshot = raw;
+		const present = new Set(snapshot.entries.map(e => e.id));
+		const confirmed = effective && (!effective.stale || effective.retained);
+		const keep = previous.filter(e => {
+			if (present.has(e.id)) { return false; }
+			if (!confirmed) { return false; }
+			// Codex heartbeat rewrites briefly drop whole model rows (observed
+			// live: families vanish for minutes, then return). A missing ROW is
+			// inconclusive for any previously confirmed route — standard or Fast.
+			// Explicit signals stay authoritative: a hidden row stops the model,
+			// and a listed row whose tier arrays omit priority stops Fast.
+			if (snapshot.withdrawn?.has(e.apiModel)) { return false; }
+			const inconclusive = snapshot.stale
+				|| !snapshot.entries.some(m => m.id === e.apiModel)
+				|| (e.serviceTier === 'priority' && snapshot.missingTierInfo?.has(e.apiModel));
+			if (!inconclusive) { return false; }
+			if (!deadlines.has(e.id)) { deadlines.set(e.id, t + grace); }
+			return t < deadlines.get(e.id)!;
+		});
+		const keptIds = new Set(keep.map(e => e.id));
+		for (const id of deadlines.keys()) { if (!keptIds.has(id)) { deadlines.delete(id); } }
+		effective = keep.length ? { ...raw, entries: raw.stale ? keep : [...raw.entries, ...keep], retained: true } : raw;
+		const state = raw.failure ?? (keep.length ? 'retaining routes' : 'valid');
+		const active = new Set(effective.entries.map(e => e.id));
+		const lost = previous.filter(e => !active.has(e.id)).map(e => {
+			const cause = snapshot.withdrawn?.has(e.apiModel) ? 'model hidden' :
+				e.serviceTier && snapshot.entries.some(m => m.id === e.apiModel) && !snapshot.missingTierInfo?.has(e.apiModel) ? 'Fast no longer advertised' :
+				'grace expired';
+			return `${e.id} (${cause})`;
+		});
+		if (state !== lastState || lost.length) {
+			log(`[catalog] ${state}; retained=${keep.length}; removed=${lost.join(',') || 'none'}`);
+		}
+		lastState = state;
+		nextCheck = Math.min(raw.stale ? t + 2_000 : Infinity, ...deadlines.values());
+		return effective;
+	};
 }
 
 /**

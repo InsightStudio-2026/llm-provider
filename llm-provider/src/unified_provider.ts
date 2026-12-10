@@ -299,6 +299,9 @@ export class UnifiedChatModelProvider implements vscode.LanguageModelChatProvide
 				return child;
 			}
 		}
+		if (/^gpt-.*-fast$/.test(modelId)) {
+			throw vscode.LanguageModelError.NotFound(`Fast route ${modelId} is unavailable in the current catalog. Refresh the model picker or select Standard explicitly.`);
+		}
 		throw vscode.LanguageModelError.NotFound(`Unknown model: ${modelId}. Refresh the model picker.`);
 	}
 

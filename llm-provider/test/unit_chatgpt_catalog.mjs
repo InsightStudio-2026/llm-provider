@@ -13,6 +13,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	loadChatGptCatalog,
+	createCatalogReader,
 	buildConfigurationSchema,
 	defaultCodexHome,
 	defaultModelsCachePath,
@@ -350,6 +351,73 @@ console.log("Case 4: default paths honour CODEX_HOME");
 			process.env["CODEX_HOME"] = prev;
 		}
 	}
+}
+
+{
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-continuity-'));
+	const file = path.join(directory, 'cache.json');
+	const row = { slug: 'gpt-6.2-astra', visibility: 'list' };
+	const write = fields => fs.writeFileSync(file, JSON.stringify({ models: [{ ...row, ...fields }] }));
+	let time = 0;
+	const logs = [];
+	const read = createCatalogReader(s => logs.push(s), () => time);
+	const fast = () => read(file).entries.find(e => e.id === 'gpt-6.2-astra-fast');
+	const verifyFast = () => fast()?.serviceTier === 'priority' && fast()?.apiModel === row.slug;
+	try {
+		write({ service_tiers: [{ id: 'priority' }] });
+		assertOk('Fast route available before a tool turn', verifyFast());
+		fs.unlinkSync(file);
+		assertOk('temporary missing file preserves the same Fast route', verifyFast() && read(file).retained);
+		fs.writeFileSync(file, '{'); time += 20_000;
+		assertOk('partial JSON preserves Fast during retries', verifyFast());
+		write({}); time += 30_000;
+		assertOk('missing speed metadata also preserves Fast', verifyFast());
+		time = 300_001;
+		assertOk('same deficient snapshot expires without an mtime change or deadline renewal', !fast());
+		write({ additional_speed_tiers: ['fast'] });
+		assertOk('recovery restores original Fast variant', verifyFast());
+		write({ service_tiers: [] });
+		assertOk('explicit withdrawal stops Fast immediately', !fast() && !read(file).retained);
+		write({ additional_speed_tiers: ['fast'] }); fast();
+		write({ visibility: 'hide' });
+		assertOk('hidden models are not resurrected', read(file).entries.length === 0);
+		write({ additional_speed_tiers: ['fast'] }); fast();
+		assertOk('changing catalog path cannot inherit routes', !read(path.join(directory, 'other')).entries.some(e => e.serviceTier));
+		assertOk('diagnostics distinguish read failure from removal', logs.some(s => s.includes('invalid JSON')) && logs.some(s => s.includes('removed=gpt-6.2-astra-fast')));
+	} finally { fs.rmSync(file, { force: true }); fs.rmdirSync(directory); }
+	// C0 regression: heartbeat rewrites briefly drop whole families, including
+	// the STANDARD model an agent loop is mid-turn on. Standard routes must
+	// survive exactly like Fast routes, then yield to authoritative withdrawal.
+	const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-standard-'));
+	const file2 = path.join(dir2, 'cache.json');
+	let clock = 0;
+	const read2 = createCatalogReader(() => {}, () => clock);
+	const ids = () => read2(file2).entries.map(e => e.id);
+	try {
+		fs.writeFileSync(file2, JSON.stringify({ models: [
+			{ ...row, service_tiers: [{ id: 'priority' }] },
+			{ slug: 'gpt-6.2-sol', visibility: 'list' },
+			{ slug: 'gpt-6.1-sol', visibility: 'list' },
+		] }));
+		assertOk('baseline lists standard and Fast routes', ids().includes('gpt-6.2-astra') && ids().includes('gpt-6.2-astra-fast'));
+		fs.writeFileSync(file2, JSON.stringify({ models: [{ slug: 'gpt-other', visibility: 'list' }] })); clock += 30_000;
+		assertOk('truncated-but-valid snapshot keeps the in-flight STANDARD route', ids().includes('gpt-6.2-astra') && ids().includes('gpt-6.2-astra-fast') && read2(file2).retained);
+		clock += 200_000;
+		assertOk('standard route survives a multi-minute gap', ids().includes('gpt-6.2-astra'));
+		fs.writeFileSync(file2, JSON.stringify({ models: [
+			{ ...row, service_tiers: [] },
+			{ slug: 'gpt-6.2-sol', visibility: 'list' },
+			{ slug: 'gpt-6.1-sol', visibility: 'list' },
+		] })); clock += 1_000;
+		assertOk('full catalog without Fast honors withdrawal but keeps Standard', ids().includes('gpt-6.2-astra') && !ids().includes('gpt-6.2-astra-fast'));
+		fs.writeFileSync(file2, JSON.stringify({ models: [{ slug: 'gpt-other', visibility: 'list' }] })); clock += 1_000;
+		const leaseStart = clock;
+		assertOk('a new gap after recovery starts a fresh standard lease', ids().includes('gpt-6.2-astra'));
+		clock = leaseStart + 150_000;
+		assertOk('repeated reads of the same bad snapshot do not renew the lease', ids().includes('gpt-6.2-astra'));
+		clock = leaseStart + 300_001;
+		assertOk('retained standard route eventually expires', !ids().includes('gpt-6.2-astra'));
+	} finally { fs.rmSync(file2, { force: true }); fs.rmdirSync(dir2); }
 }
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

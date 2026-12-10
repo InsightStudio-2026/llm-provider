@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.90] - 2026-12-09
+
+- Hold previously confirmed GPT routes — Standard included — for up to five minutes across unreadable snapshots, missing model rows or missing speed metadata within an extension host. Hidden rows and listed rows withdrawing Fast take effect immediately, without silent downgrades; log retention and removal causes.
+
 ## [1.5.89] - 2026-12-09
 
 - GPT cache: optional session-derived routing key, reported-vs-unknown usage coverage, and opt-in local prefix diagnostics without logging prompt content or rewriting message order.
