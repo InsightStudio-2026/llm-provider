@@ -2261,6 +2261,9 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		/** Boundary (item_id + summary_index) of the reasoning summary segment
 		 * currently streaming; undefined until the first summary delta. */
 		let lastSummaryKey: string | undefined;
+		/** Trimmed tail of the previous summary chunk, used to detect bold
+		 * headings glued inside one segment (server omits the newline). */
+		let lastSummaryTail = "";
 
 		try {
 			for await (const line of readSseLines(responseBody, token, idleTimeoutMs)) {
@@ -2319,10 +2322,32 @@ const parsed = parseResponsesEventLine(line);
 								// persisted/replayed summary well-formed, because the
 								// same string feeds the reasoning cache.
 								const key = `${typeof evt.item_id === "string" ? evt.item_id : ""}:${typeof evt.summary_index === "number" ? evt.summary_index : ""}`;
-								const chunk = lastSummaryKey !== undefined && lastSummaryKey !== key && ctx.reasoning.length > 0
+								let chunk = lastSummaryKey !== undefined && lastSummaryKey !== key && ctx.reasoning.length > 0
 									? `\n\n${delta}`
 									: delta;
+								if (this.backend.separateSummaryHeadings) {
+									// The server glues adjacent `**Heading**` blocks
+									// with no newline — both inside one delta and
+									// across deltas of the same segment. The host
+									// renders the fused `****` literally, so replace
+									// every fusion point with a paragraph break.
+									chunk = chunk.replace(/\*\*\*\*/g, "**\n\n**");
+									// A single newline between headings is a markdown
+									// soft break: the host still shows them on one
+									// line. Summaries are discrete paragraphs, so
+									// normalize lone newlines to paragraph breaks.
+									chunk = chunk.replace(/([^\n])\n(?!\n)/g, "$1\n\n");
+									if (
+										ctx.reasoning.length > 0 &&
+										!chunk.startsWith("\n") &&
+										chunk.trimStart().startsWith("**") &&
+										lastSummaryTail.endsWith("**")
+									) {
+										chunk = `\n\n${chunk}`;
+									}
+								}
 								lastSummaryKey = key;
+								lastSummaryTail = chunk.trimEnd().slice(-2);
 								this.emitReasoningChunk(ctx, chunk, progress);
 							}
 							break;
@@ -2375,7 +2400,8 @@ const parsed = parseResponsesEventLine(line);
 								const hostName = ctx.wireNameToHost.get(name) ?? name;
 								const id = callId;
 								ctx.activeThinkingId = undefined;
-								progress.report(new vscode.LanguageModelToolCallPart(id, hostName, parsedArgs.value));
+								const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value) ?? parsedArgs.value;
+								progress.report(new vscode.LanguageModelToolCallPart(id, hostName, args));
 								emittedCalls.add(callId);
 								argBuffers.delete(callId);
 								argBuffers.delete(String(item.id));

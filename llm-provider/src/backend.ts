@@ -137,6 +137,7 @@ export interface BackendDescriptor {
 	readonly reasoningCacheStateKey?: string;
 	/** Optional CC dialect normalization (usage/error envelopes). */
 	normalizeChatChunk?(chunk: Record<string, unknown>): Record<string, unknown>;
+	normalizeToolArguments?(name: string, args: Record<string, unknown>): Record<string, unknown>;
 
 	// ---- Catalog ----
 	listModels(): Promise<readonly CatalogEntry[]>;
@@ -208,6 +209,12 @@ export interface BackendDescriptor {
 	 * this ecosystem consume reasoning without forwarding it. Reasoning is
 	 * still accumulated into the cache either way. */
 	readonly surfaceThinkingParts: boolean;
+	/** Whether adjacent bold summary headings inside ONE reasoning summary
+	 * segment need a markdown paragraph break. GPT: yes — the server can
+	 * stream several `**Heading**` blocks back-to-back without newlines
+	 * (even within one summary_index), which the host renders as fused
+	 * `****`. DeepSeek: no (its reasoning is raw thinking text). */
+	readonly separateSummaryHeadings?: boolean;
 	/** Attach assistant-message `phase` on replay (F-1). The codex
 	 * endpoint delivers phase on assistant messages and the official docs
 	 * require preserving it ("dropping it can degrade performance");
@@ -797,6 +804,20 @@ export function createChatGptDescriptor(
 
 	return {
 		vendor: "insight-codex",
+		normalizeToolArguments(name, args) {
+			if (name !== "skill") { return args; }
+			const { skill, server, uri, ...rest } = args;
+			const nonBlank = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+			// Remove empty placeholders only when the other selector is complete.
+			if (nonBlank(skill) && (server === "" || uri === "") &&
+				(server === undefined || server === "") && (uri === undefined || uri === "")) {
+				return { ...rest, skill };
+			}
+			if (skill === "" && nonBlank(server) && nonBlank(uri)) {
+				return { ...rest, server, uri };
+			}
+			return args;
+		},
 		secretStorageKey: null,
 		dispose: () => { clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },
 		displayName: "ChatGPT Provider",
@@ -910,6 +931,7 @@ export function createChatGptDescriptor(
 		get surfaceThinkingParts(): boolean {
 			return chatgptSurfaceThinking();
 		},
+		separateSummaryHeadings: true,
 		// Subagent turns stream for minutes; the guard is SILENCE, not duration.
 		// 180s without a single delta means a dead stream, while any live
 		// reasoning/output/tool delta resets the window — so long-but-active

@@ -2,6 +2,16 @@
 
 # Changelog
 
+## [1.5.85] - 2026-12-09
+
+- For GPT `skill` calls with one complete selector, remove only empty-string placeholders for the other selector. Conflicting selectors and other tools' arguments are left unchanged.
+
+### Fixed: GPT thinking-summary bold headings fused into `****` on one line
+
+- **Root cause** (`src/provider.ts`): the server streams several `**Heading**` summary blocks back-to-back without newlines (inside one delta or across deltas of the same summary_index); the host markdown renders `****` literally and single newlines as soft breaks, gluing headings onto one line. The existing segmentation only covered summary_index boundaries.
+- **Change**: new backend flag `separateSummaryHeadings` (on for GPT, DeepSeek untouched); within the summary stream, `****` fusion points become paragraph breaks, lone newlines are normalized to paragraph breaks, and cross-chunk bold-close boundaries get a paragraph break. The reasoning cache/replay uses the same normalized string.
+- **Tests** (`test/unit_provider_effort.mjs`): added regression shapes for same-segment glue and cross-chunk bold closes, asserting four headings render as separate paragraphs.
+
 ## [1.5.84] - 2026-12-09
 
 ### Follow-up: ChatGPT subscription client identity synced with official Codex CLI 0.175.0

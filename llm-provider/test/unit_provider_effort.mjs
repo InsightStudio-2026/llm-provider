@@ -30,6 +30,13 @@ const authMock = {
 };
 let sent = [];
 let streamMode = "normal";
+const skillCases = [
+	["skill", { skill: "fixture-skill", server: "", uri: "" }, { skill: "fixture-skill" }],
+	["skill", { skill: "", server: "fixture-server", uri: "fixture-uri" }, { server: "fixture-server", uri: "fixture-uri" }],
+	["skill", { skill: "fixture-skill", server: "fixture-server", uri: "fixture-uri" }],
+	["skill", { skill: "fixture-skill", server: "fixture-server", uri: "" }],
+	["unrelated", { skill: "fixture-skill", server: "", uri: "" }],
+];
 async function mockFetch(url, init) {
 	const body = JSON.parse(init.body);
 	sent.push({ url, body });
@@ -59,6 +66,27 @@ async function mockFetch(url, init) {
 		const events = [
 			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "**Checking workspace status**" },
 			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 1, delta: "**Reviewing repository state**" },
+			{ type: "response.output_text.delta", delta: "ok" },
+			{ type: "response.completed", response: {} },
+		];
+		sse = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
+	}
+	if (streamMode === "skill-selectors") {
+		const events = skillCases.map(([name, args], i) => ({
+			type: "response.output_item.done",
+			item: { type: "function_call", name, call_id: `skill-fixture-${i}`, arguments: JSON.stringify(args) },
+		}));
+		sse = [{ type: "response.output_text.delta", delta: "ok" }, ...events, { type: "response.completed", response: {} }]
+			.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
+	}
+	if (streamMode === "summary-glued") {
+		// Live 6.2 shape: several `**Heading**` blocks glued inside ONE segment
+		// (same summary_index, no newline), plus a heading whose closing `**`
+		// lands in the next delta. Both must render as separate paragraphs.
+		const events = [
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "**Considering recommendation goals****Clarifying slice examples**" },
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "**Reviewing repository state*" },
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "*\n**Checking workspace status**" },
 			{ type: "response.output_text.delta", delta: "ok" },
 			{ type: "response.completed", response: {} },
 		];
@@ -262,6 +290,14 @@ for (const mode of ["tool-item-id", "duplicate-tool", "bad-tool"]) {
 		} finally { streamMode = "normal"; }
 	});
 }
+await check("GPT skill calls remove only unambiguous empty selector placeholders", async () => {
+	streamMode = "skill-selectors";
+	try {
+		const { parts } = await request(gpt, astra, "main-agent", {});
+		const calls = parts.filter(part => part instanceof vscode.LanguageModelToolCallPart);
+		assert.deepEqual(calls.map(call => [call.name, call.input]), skillCases.map(([name, args, expected]) => [name, expected ?? args]));
+	} finally { streamMode = "normal"; }
+});
 await check("GPT reasoning summary segments keep paragraph boundaries", async () => {
 	streamMode = "summary-boundary";
 	try {
@@ -274,6 +310,20 @@ await check("GPT reasoning summary segments keep paragraph boundaries", async ()
 		// boundary becomes a markdown paragraph break, and no separator is
 		// inserted before the very first segment.
 		assert.equal(thinking, "**Checking workspace status**\n\n**Reviewing repository state**");
+	} finally { streamMode = "normal"; }
+});
+await check("GPT summary headings glued inside one segment are split into paragraphs", async () => {
+	streamMode = "summary-glued";
+	try {
+		const { parts } = await request(gpt, astra, "main-agent", {});
+		const thinking = parts
+			.filter((part) => part instanceof vscode.LanguageModelThinkingPart)
+			.map((part) => part.value)
+			.join("");
+		assert.equal(
+			thinking,
+			"**Considering recommendation goals**\n\n**Clarifying slice examples**\n\n**Reviewing repository state**\n\n**Checking workspace status**",
+		);
 	} finally { streamMode = "normal"; }
 });
 console.log(`\n=== Provider effort: ${passed} passed, ${failed} failed (mock network/auth only) ===`);
