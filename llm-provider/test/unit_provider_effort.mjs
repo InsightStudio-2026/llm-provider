@@ -215,6 +215,17 @@ for (const [label, variant, kind, override, picker, expected] of cases) {
 		assert.equal(snapshot.thinking, variant.thinking && expected !== "none");
 	});
 }
+await check("Fast and Standard turns preserve model and effort without sharing a speed switch", async () => {
+	const options = { modelConfiguration: { reasoningEffort: "high" } };
+	const fast = { ...astra, id: `${astra.id}-fast`, serviceTier: "priority" };
+	const [quick, standard] = [(await request(gpt, fast, "main-agent", options)).body, (await request(gpt, astra, "main-agent", options)).body];
+	assert.equal(quick.service_tier, "priority");
+	assert.equal(Object.hasOwn(standard, "service_tier"), false);
+	assert.equal(quick.model, astra.apiModel);
+	assert.equal(standard.model, quick.model);
+	assert.equal(quick.reasoning.effort, "high");
+	assert.deepEqual(standard.reasoning, quick.reasoning);
+});
 await check("schema None capability, labels and default", () => {
 	const prop = buildConfigurationSchema(astra).properties.reasoningEffort;
 	assert.deepEqual(prop.enum, ["low", "medium", "high"]);

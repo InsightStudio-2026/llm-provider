@@ -77,6 +77,19 @@ const GOOD_CACHE = {
 	],
 };
 
+{
+	const rows = [
+		{ slug: 'gpt-eligible', service_tiers: [{ id: 'priority' }] },
+		{ slug: 'gpt-legacy', additional_speed_tiers: ['fast'] },
+		{ slug: 'gpt-standard', service_tiers: [], additional_speed_tiers: ['fast'] },
+		{ slug: 'gpt-conflict', service_tiers: [{ id: 'priority' }] }, { slug: 'gpt-conflict-fast' },
+	];
+	const entries = loadChatGptCatalog(tmpCache({ models: rows.map(m => ({ ...m, visibility: 'list' })) })).entries;
+	assertDeep('only advertised, non-colliding Fast entries target their original slug',
+		entries.filter(e => e.serviceTier).map(e => [e.id, e.apiModel]),
+		[['gpt-eligible-fast', 'gpt-eligible'], ['gpt-legacy-fast', 'gpt-legacy']]);
+}
+
 // ---------------------------------------------------------------------------
 console.log("Case 1: dynamic cache — filtering and shape");
 // ---------------------------------------------------------------------------

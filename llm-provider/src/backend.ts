@@ -69,6 +69,7 @@ export interface CatalogEntry {
 	readonly billing: ModelBillingFacts;
 	/** Model slug sent to the backend in the request body. */
 	readonly apiModel: string;
+	readonly serviceTier?: "priority";
 	readonly thinking: boolean;
 	readonly imageInput: boolean;
 	readonly maxInputTokens: number;
@@ -888,6 +889,9 @@ export function createChatGptDescriptor(
 			// Probe-frozen contract (§2.2) — pure hook in responses.ts so the
 			// unit harness can assert both directions (GPT carries the fields,
 			// DeepSeek never does).
+			if (variant.serviceTier === "priority") {
+				body.service_tier = "priority";
+			}
 			return applyChatGptRequestBodyHooks(body, variant, {
 				requestSummaries: chatgptSurfaceThinking(),
 			});

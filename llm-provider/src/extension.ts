@@ -135,9 +135,7 @@ export function activate(context: vscode.ExtensionContext) {
 	// `llmProvider.chatgpt.enabled` master switch (takes effect on reload).
 	const children: RuntimeModelProvider[] = [provider];
 	if (vscode.workspace.getConfiguration("llmProvider.chatgpt").get<boolean>("enabled", true)) {
-		children.push(
-			new DeepSeekV4ChatModelProvider(
-				createChatGptDescriptor({
+		const gpt = createChatGptDescriptor({
 					log: (m) => outputChannel.appendLine(m),
 					onUsage: (u) =>
 						chatgptStatus.recordTurnUsage(
@@ -145,7 +143,20 @@ export function activate(context: vscode.ExtensionContext) {
 							u.completion_tokens ?? 0,
 							u.prompt_cache_hit_tokens ?? 0,
 						),
-				}),
+		});
+		const refreshSpeedButton = async () => {
+			const ids = (await gpt.listModels()).filter(m => m.serviceTier === "priority")
+				.flatMap(m => [m.id, m.apiModel, `${VENDOR}/${m.id}`, `${VENDOR}/${m.apiModel}`]);
+			await vscode.commands.executeCommand("setContext", "llmProvider.fastPickerModels", ids);
+		};
+		const updateSpeedButton = () => { void refreshSpeedButton().catch(error => outputChannel.appendLine(`[fast picker] ${String(error)}`)); };
+		updateSpeedButton();
+		if (gpt.onCatalogChange) { context.subscriptions.push(gpt.onCatalogChange(updateSpeedButton)); }
+		context.subscriptions.push(vscode.commands.registerCommand("llmProvider.chatgpt.pickSpeed", () =>
+			vscode.commands.executeCommand("workbench.action.chat.openModelPicker")));
+		children.push(
+			new DeepSeekV4ChatModelProvider(
+				gpt,
 				context.secrets,
 				ua,
 				outputChannel,

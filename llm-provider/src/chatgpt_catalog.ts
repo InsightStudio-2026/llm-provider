@@ -54,6 +54,8 @@ export interface ModelCacheEntry {
 	slug?: string;
 	display_name?: string;
 	visibility?: string;
+	service_tiers?: Array<{ id?: string }>;
+	additional_speed_tiers?: string[];
 	description?: string;
 	supported_reasoning_levels?: Array<string | { effort?: string; description?: string }>;
 	default_reasoning_level?: string;
@@ -320,10 +322,20 @@ export function loadChatGptCatalog(cachePath: string): CatalogResult {
 	try {
 		const raw = fs.readFileSync(cachePath, "utf8");
 		const parsed = JSON.parse(raw) as ModelCacheShape;
-		const entries = (Array.isArray(parsed.models) ? parsed.models : [])
-			.map(fromCacheEntry)
-			.filter((e): e is CatalogEntry => e !== undefined)
-			.map(withSchema);
+		const models = Array.isArray(parsed.models) ? parsed.models : [];
+		const slugs = new Set(models.map(m => m.slug));
+		const entries = models.flatMap(model => {
+			const entry = fromCacheEntry(model);
+			if (!entry) { return []; }
+			const supportsFast = Array.isArray(model.service_tiers)
+				? model.service_tiers.some(t => t?.id === "priority")
+				: Array.isArray(model.additional_speed_tiers) && model.additional_speed_tiers.includes("fast");
+			const id = `${entry.id}-fast`;
+			if (!supportsFast || slugs.has(id)) { return [withSchema(entry)]; }
+			// The picker selects the local variant; both variants send the original API slug.
+			return [withSchema(entry), withSchema({ ...entry, id, serviceTier: "priority",
+				displayName: `${entry.displayName} ⚡ Fast（更多额度）` })];
+		});
 		if (entries.length > 0) {
 			return { entries, stale: false };
 		}

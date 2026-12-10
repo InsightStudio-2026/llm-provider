@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.86] - 2026-12-09
+
+- GPT speed selection: use the lightning button on supported chat input toolbars, or open the model picker directly. Select the Fast entry to request priority at higher usage, or the original entry for Standard. Both use the same upstream model and support the same reasoning levels. Fast is offered only when advertised by the Codex catalog; there is no global speed switch.
+
 ## [1.5.85] - 2026-12-09
 
 - For GPT `skill` calls with one complete selector, remove only empty-string placeholders for the other selector. Conflicting selectors and other tools' arguments are left unchanged.
