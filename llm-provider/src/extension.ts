@@ -22,7 +22,6 @@ import {
 	type StatusSourceId,
 } from "./model_status_bar";
 import { ChatGptStatusTracker, REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST } from "./chatgpt_usage";
-import { registerSpeedButtons } from "./chatgpt_speed";
 
 const SECRET_KEY = "deepseekv4.apiKey";
 const MANAGE_COMMAND = "deepseekv4.manage";
@@ -145,7 +144,6 @@ export function activate(context: vscode.ExtensionContext) {
 				u.prompt_tokens ?? 0, u.completion_tokens ?? 0, u.prompt_cache_hit_tokens, tool, account, transfer,
 			),
 		});
-		registerSpeedButtons(context, gpt, m => outputChannel.appendLine(m));
 		children.push(
 			new DeepSeekV4ChatModelProvider(
 				gpt,

@@ -378,7 +378,8 @@ export function loadChatGptCatalog(cachePath: string): CatalogResult {
 			const supportsFast = Array.isArray(model.service_tiers)
 				? model.service_tiers.some(t => t?.id === "priority")
 				: Array.isArray(model.additional_speed_tiers) && model.additional_speed_tiers.includes("fast");
-			// The picker selects the local variant; every variant sends the original API slug.
+			// VS Code pairs same-vendor IDs X and X-fast in the native Speed control.
+			// Keep both IDs selectable; both send the original API slug.
 			if (supportsFast && !slugs.has(fastId)) {
 				out.push(withSchema({ ...entry, id: fastId, serviceTier: "priority",
 					displayName: `${entry.displayName} ⚡ Fast（更多额度）` }));

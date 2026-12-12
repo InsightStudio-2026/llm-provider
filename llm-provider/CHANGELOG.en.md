@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.99] - 2026-12-12
+
+- Use the native VS Code **Speed → Standard / Fast** control instead of a separate lightning button. Existing `-fast` IDs still support native pairing, saved sessions and direct selection on older hosts. Persistent remains a separate entry.
+
 ## [1.5.98] - 2026-12-12
 
 - GPT transport modes: `shadow` (default, HTTP with local delta estimates), `http`, `auto` and experimental `websocket`. The last two support dedicated connections, optional prewarming, incremental tool continuations and protocol interrupts.
