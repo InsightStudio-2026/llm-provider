@@ -174,12 +174,10 @@ guides/prompt-caching）。
   headers.rs build_session_headers`；client.rs 注释明文
   *"ChatGPT derives cache affinity from the Responses session-id
   header"*。值 = session 派生 cache key（与 body `prompt_cache_key`
-  同源）。**缺此头 = 每请求随机落机**——实测（1298 条 BYOK 用量
-  记录）：前缀字节稳定（append-only、工具/effort/键恒定）仍呈
-  ~1/3 交替命中与整段零命中；命中的请求几乎全量命中前一轮输入
-  （中位 100%），未命中 = 落到无缓存机器。同账号 Copilot 原生
-  通道（`provider:copilot`，`ws:/responses`）同期 94.3% 加权命中
-  ——差距不在上游容量，在客户端亲和信号。
+  同源）。历史样本混合了 Copilot 原生和 BYOK 两条不同路径，不能
+  用原生通道的命中率推断订阅后端的保证值。亲和信号参与路由，
+  但使用量日志不能证明前缀逐字节相同、请求落在哪台机器或某次
+  未命中的原因。
 - **`x-codex-turn-state` 粘性路由令牌**：服务端在回合首个响应
   下发（HTTP 响应头，或 `response.metadata` SSE 事件的 headers
   字典，`sse/responses.rs`）；客户端 **set-once** 捕获，回合内
@@ -196,6 +194,21 @@ guides/prompt-caching）。
   原样回传（0 与缺失严格区分，1.5.89），状态栏按输入加权、剔除
   未知覆盖——口径无误；`cache_write_tokens` BYOK 桥恒报 0 属桥
   侧未映射，非上游未写入（勿据此判断缓存失效）。
+
+**跨窗口观测（1.5.95）**：Agent Host 可以把多个窗口的请求分派给同一
+扩展宿主。GPT 页合并共享同一 `globalStorageUri`、同一 ChatGPT 账号的
+宿主最近 30 分钟已报告用量，按完成时间归窗；不含其他配置、其他机器、
+Copilot 原生请求及未报告用量的请求。整体、工具续轮均按已报告缓存的
+输入加权，续轮指历史末条含工具结果；最近一次缺缓存数据时显示未知。
+各宿主独立写临时文件并原子替换本地快照，每 5 秒轮询，异常退出的
+活动标记 20 秒失效。过期快照在同账号轮询时尽力清理。只保存时间、
+阶段、计数和续轮标记，账号标识哈希分目录；缺标识时不共享。
+
+`[gpt.request]` 可按本进程临时编号追踪连接、响应头、首个增量、结束、
+取消及亲和状态的接收/回放，不打印令牌。`[gpt.stall]` 表示同阶段 90 秒
+没有有效增量，`lastLineMs` 可帮助区分 SSE 心跳与完全静默。仅提示，
+不新增重试或超时；扩展只观测自身网络请求，无法看到工具执行、宿主
+排队或恢复已丢失的桥接连接。重载前请先等待各窗口的任务结束。
 
 ### 2.8 宿主机制（fork 侧一手核实）
 

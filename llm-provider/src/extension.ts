@@ -100,7 +100,8 @@ export function activate(context: vscode.ExtensionContext) {
 	installModelStatusBar(modelStatusBar);
 	const statusBar = createSourceStatusItem("deepseek", 100, rawStatusBar);
 	statusBar.command = SHOW_LOG_COMMAND;
-	const chatgptStatus = new ChatGptStatusTracker((m) => outputChannel.appendLine(m));
+	const chatgptStatus = new ChatGptStatusTracker((m) => outputChannel.appendLine(m), context.globalStorageUri?.fsPath);
+	registerShutdown(context, () => chatgptStatus.shutdown());
 	modelStatusBar.registerRefresher("gpt", () => chatgptStatus.refresh());
 	context.subscriptions.push(
 		rawStatusBar,
@@ -130,20 +131,18 @@ export function activate(context: vscode.ExtensionContext) {
 	);
 	modelStatusBar.registerRefresher("deepseek", () => provider.refreshBalance(true));
 	// Second backend: ChatGPT subscription via the codex Responses endpoint.
-	// Shares the provider class through its backend descriptor; no commands,
-	// no status bar — file-based auth ($CODEX_HOME/auth.json) and a dynamic
+	// Shares the provider class through its backend descriptor; uses
+	// file-based auth ($CODEX_HOME/auth.json) and a dynamic
 	// catalog (docs/OPENAI_SUBSCRIPTION_PLAN.md §4.1). Gated by the
 	// `llmProvider.chatgpt.enabled` master switch (takes effect on reload).
 	const children: RuntimeModelProvider[] = [provider];
 	if (vscode.workspace.getConfiguration("llmProvider.chatgpt").get<boolean>("enabled", true)) {
 		const gpt = createChatGptDescriptor({
-					log: (m) => outputChannel.appendLine(m),
-					onUsage: (u) =>
-						chatgptStatus.recordTurnUsage(
-							u.prompt_tokens ?? 0,
-							u.completion_tokens ?? 0,
-							u.prompt_cache_hit_tokens,
-						),
+			log: (m) => outputChannel.appendLine(m),
+			onActivity: (account, activity) => chatgptStatus.startActivity(account, activity),
+			onUsage: (u, account, tool) => chatgptStatus.recordTurnUsage(
+				u.prompt_tokens ?? 0, u.completion_tokens ?? 0, u.prompt_cache_hit_tokens, tool, account,
+			),
 		});
 		registerSpeedButtons(context, gpt, m => outputChannel.appendLine(m));
 		children.push(

@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.95] - 2026-12-12
+
+- The GPT tab shares rolling 30-minute usage between windows in the same local VS Code profile and subscription account. It shows overall, latest and tool-continuation cache rates. Missing account IDs or unavailable storage fall back to host-local statistics. Only counts, timing, a continuation flag and request phases are shared locally.
+- Show active GPT requests and flag 90 seconds without meaningful progress (`[gpt.stall]`) without resending. `[gpt.request]` reports phases and whether routing state was received or replayed, never its value. Graceful shutdown cancels in-flight transfers; it cannot migrate a disconnected Copilot request.
+
 ## [1.5.94] - 2026-12-12
 
 - Fix the root cause of low GPT cache-hit rates: requests lacked the official Codex client's cache-affinity signals — the `session-id`/`thread-id` headers (the server routes by them to the machine holding the cached prefix) and the `x-codex-turn-state` sticky-routing token (pins a turn's requests to one machine). 1,298 logged requests showed a byte-stable prefix yet ~1/3 alternating hits and whole zero-hit bursts from random machine placement. The adapter now sends the session headers per the official contract (same value and setting gate as the cache routing key), captures the sticky token from response headers and `response.metadata` stream events (set-once), replays it within the turn, resets it on each new user turn as the contract requires, and isolates it per conversation. The cache statistics themselves were audited and are correct: hit counts are the official per-request reporting, with zero and unknown strictly distinguished.

@@ -19,7 +19,8 @@ import {
 	formatDeepSeekApiError as formatApiError,
 	notifyDeepSeekApiError as notifyApiError,
 } from "./backend";
-import type { BackendDescriptor } from "./backend";
+import type { BackendDescriptor, HeadersRequestContext } from "./backend";
+import type { GptProgress } from './chatgpt_progress';
 import { wellFormedJsonStringify } from "./well_formed";
 import { fetchWithRetry } from "./transport";
 import { readSseLines } from "./sse";
@@ -246,6 +247,8 @@ class StreamContext {
 	hostToolNames: readonly string[] = [];
 	/** Host conversation id for THIS request, when the bridge supplies one. */
 	conversationId: string | undefined;
+	requestHeaders: HeadersRequestContext = {};
+	progress?: GptProgress;
 	/** Whether we've already shown the "💭 Thinking..." text fallback this turn. */
 	hasShownThinkingHint = false;
 }
@@ -1402,6 +1405,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		);
 
 		let requestBody: Record<string, unknown> | undefined;
+		let cancelSub: vscode.Disposable | undefined;
+		let failed = false;
 		// Capture-progress wraps the host progress so that we can both:
 		//   (a) catch errors from progress.report (host-side issues), and
 		//   (b) accumulate emitted text / tool calls into the per-turn ctx
@@ -1788,8 +1793,14 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				throw new Error("Backend channel changed while preparing the request. Retry with the selected channel.");
 			}
 			const abort = new AbortController();
-			const cancelSub = token.onCancellationRequested(() => abort.abort());
-			if (token.isCancellationRequested) { abort.abort(); }
+			const toolContinuation = !!messages.at(-1)?.content?.some(isToolResultPart);
+			ctx.requestHeaders = { conversationId: ctx.conversationId, isNewTurn: isNewTurnHistory(messages) };
+			if (token.isCancellationRequested) { throw new DOMException('Aborted', 'AbortError'); }
+			ctx.progress = this.backend.startProgress?.(auth);
+			cancelSub = token.onCancellationRequested(() => {
+				abort.abort();
+				ctx.progress?.finish(this._disposed ? 'shutdown' : 'cancelled');
+			});
 			const endpoint = auth.endpoint ?? (protocol === "responses"
 				? this.backend.responsesEndpoint
 				: this.backend.chatCompletionsEndpoint);
@@ -1799,63 +1810,31 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			// (conversion, validation, counting), so `stream.ttft` attributes
 			// first-token delay to the service, not to this extension.
 			ctx.startedAt = Date.now();
-			let response: Response;
-			try {
-					const init: RequestInit = {
-						method: "POST",
-						// Full AuthMaterial (token + accountId): the GPT backend's
-						// ChatGPT-Account-Id header comes from accountId — passing a
-						// bare token would silently drop it.
-						headers: this.backend.buildHeaders(auth, this.userAgent, {
-							conversationId: ctx.conversationId,
-							isNewTurn: isNewTurnHistory(messages),
-						}),
-						body: wellFormedJsonStringify(finalBody),
-						signal: abort.signal,
-					};
-					const log = (msg: string, data?: unknown) => this.log(msg, data);
-					// Connection-only cap plus a stream-idle guard (the design Qwen
-					// already ships): silence is what the idle guard detects, so a
-					// slow-but-live subagent turn is never cut mid-flight.
-					response = this.backend.sendChatRequest && protocol === "chat-completions"
-						? await this.backend.sendChatRequest(endpoint, init, abort.signal, log, variant)
-						: await fetchWithRetry(endpoint, init, abort.signal, log, 3, CONNECT_TIMEOUT_MS, 1000, REQUEST_RETRY_POLICY);
-			} finally {
-				cancelSub.dispose();
-			}
+			let requestAuth = auth;
+			const headers = this.backend.buildHeaders(auth, this.userAgent, ctx.requestHeaders);
+			ctx.progress?.sent(headers, toolContinuation);
+			const init: RequestInit = {
+				method: "POST", headers, body: wellFormedJsonStringify(finalBody), signal: abort.signal,
+			};
+			const log = (msg: string, data?: unknown) => this.log(msg, data);
+			let response = this.backend.sendChatRequest && protocol === "chat-completions"
+				? await this.backend.sendChatRequest(endpoint, init, abort.signal, log, variant)
+				: await fetchWithRetry(endpoint, init, abort.signal, log, 3, CONNECT_TIMEOUT_MS, 1000, REQUEST_RETRY_POLICY);
 
-			if (!response.ok && response.status === 401 && this.backend.onAuthFailure) {
-				// codex-rs UnauthorizedRecovery: another Codex process may have
-				// refreshed auth.json since our read — reload the file, refresh
-				// once if still stale, then replay the request a single time.
+			if (response.status === 401 && this.backend.onAuthFailure) {
 				const recovered = await this.backend.onAuthFailure();
 				if (recovered) {
-					this.log("auth.401_retry", {});
-					const retryAbort = new AbortController();
-					const retrySub = token.onCancellationRequested(() => retryAbort.abort());
-					if (token.isCancellationRequested) { retryAbort.abort(); }
-					try {
-						response = await fetchWithRetry(
-							endpoint,
-							{
-								method: "POST",
-								headers: this.backend.buildHeaders(recovered, this.userAgent, {
-									conversationId: ctx.conversationId,
-									isNewTurn: isNewTurnHistory(messages),
-								}),
-								body: wellFormedJsonStringify(finalBody),
-								signal: retryAbort.signal,
-							},
-							retryAbort.signal,
-							(msg, data) => this.log(msg, data),
-							3,
-							CONNECT_TIMEOUT_MS,
-							1000,
-							REQUEST_RETRY_POLICY,
-						);
-					} finally {
-						retrySub.dispose();
+					void response.body?.cancel().catch(() => {});
+					if (token.isCancellationRequested) { throw new DOMException('Aborted', 'AbortError'); }
+					if (auth.accountId !== recovered.accountId) {
+						throw new Error('Account changed during authentication. Retry in the selected account.');
 					}
+					this.log("auth.401_retry", {});
+					requestAuth = recovered;
+					const retryHeaders = this.backend.buildHeaders(recovered, this.userAgent, ctx.requestHeaders);
+					ctx.progress?.sent(retryHeaders, toolContinuation);
+					response = await fetchWithRetry(endpoint, { ...init, headers: retryHeaders }, abort.signal, log,
+						3, CONNECT_TIMEOUT_MS, 1000, REQUEST_RETRY_POLICY);
 				}
 			}
 			if (!response.ok) {
@@ -1882,7 +1861,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			if (!response.body) {
 				throw new Error(`No response body from the ${this.backend.errorLabel} API`);
 			}
-			this.backend.noteResponseHeaders?.(response.headers, ctx.conversationId);
+			ctx.progress?.headers();
+			this.backend.noteResponseHeaders?.(response.headers, ctx.requestHeaders, ctx.progress);
 			// F-7 liveness indicator: backends that don't surface reasoning
 			// (GPT's planning narration stays hidden by design) would
 			// otherwise leave the UI silent for the entire reasoning phase
@@ -1911,7 +1891,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			}
 			if (!usage && isRealTurn) { this.backend.recordEstimatedUsage?.(variant, auth, inputTokenCount, ctx.emittedText, ctx.reasoning); }
 			if (usage) {
-				if (isRealTurn) { this.backend.recordUsage?.(variant, auth, usage); }
+				if (isRealTurn) { this.backend.recordUsage?.(variant, requestAuth, usage, toolContinuation); }
 				// Refine the chars/token estimator now that we know the real
 				// prompt_tokens for this request's input chars. We use the
 				// local `requestInputChars` captured before fetch — NOT an
@@ -2047,12 +2027,19 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				this.scheduleBalanceRefresh();
 			}
 		} catch (err) {
+			failed = true;
+			if (token.isCancellationRequested) {
+				throw new DOMException(this._disposed ? 'Extension host shutting down' : 'Aborted', 'AbortError');
+			}
 			console.error("[LLM Provider] Chat request failed", {
 				modelId: model.id,
 				messageCount: messages.length,
 				error: err instanceof Error ? { name: err.name, message: err.message } : String(err),
 			});
 			throw err;
+		} finally {
+			cancelSub?.dispose();
+			ctx.progress?.finish(failed ? 'failed' : 'completed');
 		}
 	}
 
@@ -2111,6 +2098,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 	 * deltas count as first output because thinking mode streams the chain of
 	 * thought before the answer. */
 	private markFirstDelta(ctx: StreamContext, kind: "text" | "reasoning" | "tool"): void {
+		ctx.progress?.delta();
 		if (ctx.firstDeltaAt > 0 || ctx.startedAt === 0) { return; }
 		ctx.firstDeltaAt = Date.now();
 		this.log("stream.ttft", { ms: ctx.firstDeltaAt - ctx.startedAt, kind });
@@ -2334,6 +2322,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			}
 			ctx.activeThinkingId = undefined;
 			const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value, ctx.hostToolNames, ctx.conversationId) ?? parsedArgs.value;
+			ctx.progress?.delta();
 			progress.report(new vscode.LanguageModelToolCallPart(callId, hostName, args));
 			emittedCalls.add(callId);
 			argBuffers.delete(callId);
@@ -2342,7 +2331,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 
 		try {
 			for await (const line of readSseLines(responseBody, token, idleTimeoutMs)) {
-const parsed = parseResponsesEventLine(line);
+				ctx.progress?.frame();
+				const parsed = parseResponsesEventLine(line);
 					if (!parsed) { continue; }
 					if (parsed.event !== undefined) {
 						currentEvent = parsed.event;
@@ -2367,7 +2357,7 @@ const parsed = parseResponsesEventLine(line);
 						continue;
 					}
 
-					if (this.backend.noteResponsesEvent?.(evt, ctx.conversationId)) { continue; }
+					if (this.backend.noteResponsesEvent?.(evt, ctx.requestHeaders, ctx.progress)) { continue; }
 					const type = (evt.type as string) ?? (evt.event as string) ?? currentEvent;
 					switch (type) {
 						case "response.reasoning_text.delta": {

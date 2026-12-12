@@ -9,6 +9,8 @@ import * as path from 'node:path';
 import { CodeAssistClient, applyPartialArgs, nodeHttpsStreamPost, parseQuotaSummary, type CaStreamCallbacks } from '../../src/gemini/ca_client';
 import { ChatGptAuthManager } from '../../src/chatgpt_auth';
 import { ChatGptStatusTracker, parseChatGptUsage } from '../../src/chatgpt_usage';
+import { GptWindow } from '../../src/chatgpt_window';
+import { GptProgress } from '../../src/chatgpt_progress';
 import { ModelStatusBar, createSourceStatusItem, installModelStatusBar } from '../../src/model_status_bar';
 import { applyDiscovery, buildQuotaModelIndex, intersectWithQuota, normalizeCaModelId, prettifyBaseId, resolveWireCandidates, resolveWireModel, splitTierSuffix, stripThinkingSuffix } from '../../src/gemini/ca_catalog';
 import { estimateFromContents, flattenToolTurns } from '../../src/gemini/convert';
@@ -2408,6 +2410,81 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 		} finally {
 			tracker.dispose();
 		}
+	});
+
+	it('shows the same rolling totals from two GPT writers in a third, idle window and clears them on account switch', async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpt-panel-'));
+		const account = 'fixture-account';
+		const fixture = { token: 'fixture-token', accountId: account, refreshToken: undefined, exp: undefined };
+		const auth = vi.spyOn(ChatGptAuthManager.prototype, 'tryRead').mockReturnValue(fixture);
+		const a = new ChatGptStatusTracker(undefined, root);
+		const b = new ChatGptStatusTracker(undefined, root);
+		try {
+			a.recordTurnUsage(100, 1, 0, false, account);
+			b.recordTurnUsage(300, 1, 240, true, account);
+			await Promise.all([a.shutdown(), b.shutdown()]);
+			const idle = new ChatGptStatusTracker(undefined, root);
+			try {
+				const tooltip = () => (__getLastStatusBarItem()?.tooltip as vscode.MarkdownString).value;
+				await vi.waitFor(() => expect(tooltip()).toContain('2 次请求 · 输入 400 · 输出 2 · 缓存命中 240（60.0%）'));
+				await idle.sync();
+				expect(tooltip()).toContain('**工具续轮** 80.0%');
+				idle.recordTurnUsage(11, 2, undefined, false, account);
+				expect(tooltip()).toContain('**最近一次** 未知');
+				expect(tooltip()).toContain('3 次请求 · 输入 411');
+				auth.mockReturnValue({ ...fixture, token: 'other-token', accountId: 'other-account' });
+				idle.recordTurnUsage(999, 0, 0, false, account);
+				await idle.sync();
+				expect(tooltip()).toContain('暂无已报告');
+			} finally { await idle.shutdown(); idle.dispose(); }
+		} finally {
+			a.dispose(); b.dispose(); auth.mockRestore();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it('expires stale peer activity before completed usage and never persists account or routing values', async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpt-peers-'));
+		const now = Date.now();
+		const owner = new GptWindow(root, 'private-account');
+		const peer = new GptWindow(root, 'private-account');
+		try {
+			owner.active.add({ phase: 'waiting', since: now, progress: now });
+			owner.record({ at: now, input: 42, output: 1, cached: 0, tool: false });
+			await owner.publish(now);
+			await peer.poll(now);
+			expect(peer.read(now).active).toHaveLength(1);
+			expect(peer.read(now + 21_000)).toMatchObject({ active: [], requests: 1 });
+			expect(peer.read(now + 1_800_000).requests).toBe(0);
+			const files = fs.readdirSync(root, { recursive: true, encoding: 'utf8' });
+			const name = files.find(n => n.endsWith('.json'))!;
+			expect(name).not.toContain('private-account');
+			expect(fs.readFileSync(path.join(root, name), 'utf8')).not.toContain('private-account');
+			const fallback = new GptWindow(root, '');
+			await fallback.poll();
+			expect(fallback.shared).toBe(false);
+			expect(fallback.read().requests).toBe(0);
+		} finally { fs.rmSync(root, { recursive: true, force: true }); }
+	});
+
+	it('reports one stall per silent interval despite heartbeats, without logging header values', () => {
+		vi.useFakeTimers();
+		const logs: string[] = [];
+		const stop = vi.fn();
+		const request = new GptProgress(line => logs.push(line), () => stop);
+		try {
+			request.sent({ 'session-id': 'private-session', 'x-codex-turn-state': 'private-token' }, true);
+			request.headers(); request.turnState('metadata');
+			vi.advanceTimersByTime(88_000); request.frame(); vi.advanceTimersByTime(12_000);
+			expect(logs.filter(s => s.includes('[gpt.stall]'))).toHaveLength(1);
+			request.delta(); vi.advanceTimersByTime(91_000);
+			expect(logs.at(-1)).toContain('phase=streaming');
+			request.finish('shutdown'); vi.advanceTimersByTime(180_000);
+			expect(logs.filter(s => s.includes('[gpt.stall]'))).toHaveLength(2);
+			expect(logs.join(' ')).not.toContain('private-');
+			expect(logs.join(' ')).toContain('turnStateReplayed=true');
+			expect(stop).toHaveBeenCalledTimes(1);
+		} finally { request.finish('shutdown'); vi.useRealTimers(); }
 	});
 
 	it('shows a session cache hit rate weighted by input tokens, bounded per turn', () => {

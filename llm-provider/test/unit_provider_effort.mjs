@@ -14,7 +14,12 @@ const disposable = () => ({ dispose() {} });
 let protocol = "chat-completions";
 const vscode = {
 	workspace: { getConfiguration: () => ({ get: (key, fallback) => key === "apiProtocol" ? protocol : fallback }) },
-	EventEmitter: class { event = disposable; fire() {} dispose() {} },
+	EventEmitter: class {
+		listeners = new Set();
+		event = listener => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; };
+		fire() { for (const fn of this.listeners) fn(); }
+		dispose() { this.listeners.clear(); }
+	},
 	LanguageModelTextPart: class { constructor(value) { this.value = value; } },
 	LanguageModelThinkingPart: class { constructor(value, id, metadata) { this.value = value; this.id = id; this.metadata = metadata; } },
 	LanguageModelToolCallPart: class { constructor(callId, name, input) { this.callId = callId; this.name = name; this.input = input; } },
@@ -44,7 +49,8 @@ const skillCases = [
 ];
 async function mockFetch(url, init) {
 	const body = JSON.parse(init.body);
-	sent.push({ url, body, headers: init.headers });
+	sent.push({ url, body, headers: init.headers, signal: init.signal });
+	if (streamMode === 'pending-body') return new Response(new ReadableStream({}));
 	let sse = url.endsWith("/responses")
 		? 'data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
 		: 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
@@ -467,6 +473,40 @@ await check("GPT summary headings glued inside one segment are split into paragr
 			"**Considering recommendation goals**\n\n**Clarifying slice examples**\n\n**Reviewing repository state**\n\n**Checking workspace status**",
 		);
 	} finally { streamMode = "normal"; }
+});
+await check('GPT shutdown aborts the actual transport after headers without retrying', async () => {
+	const logs = [];
+	const backend = createChatGptDescriptor({ log: line => logs.push(line) });
+	const provider = new DeepSeekV4ChatModelProvider(
+		{ ...backend, findVariant: async () => astra }, secrets, 'fixture', { appendLine() {}, info() {}, append() {} },
+		{ get: () => undefined, update: async () => {} }, undefined,
+	);
+	streamMode = 'pending-body'; sent = [];
+	try {
+		const pending = provider.provideLanguageModelChatResponse({ id: astra.id, name: astra.displayName },
+			[{ role: 1, content: [new vscode.LanguageModelTextPart('test')] }], {}, { report() {} },
+			{ isCancellationRequested: false, onCancellationRequested: disposable });
+		const aborted = assert.rejects(pending, { name: 'AbortError' });
+		await new Promise(resolve => setImmediate(resolve));
+		assert.ok(logs.some(line => line.includes(' headers elapsedMs=')));
+		await Promise.all([provider.shutdown(), aborted]);
+		assert.equal(sent.length, 1);
+		assert.equal(sent[0].signal.aborted, true);
+		assert.equal(logs.filter(line => line.includes('shutdown phase=waiting')).length, 1);
+	} finally { streamMode = 'normal'; provider.dispose(); }
+});
+await check('GPT routing ignores a late response from the old turn and isolates accounts', () => {
+	const ctx = { conversationId: 'fixture-late-response', isNewTurn: true };
+	const auth = { token: 'fixture', accountId: 'account-a' };
+	const first = { ...ctx }, next = { ...ctx };
+	gpt.buildHeaders(auth, '', first);
+	gpt.buildHeaders(auth, '', next);
+	gpt.noteResponseHeaders(new Headers({ 'x-codex-turn-state': 'stale' }), first);
+	const continuation = () => ({ ...ctx, isNewTurn: false });
+	assert.equal(gpt.buildHeaders(auth, '', continuation())['x-codex-turn-state'], undefined);
+	gpt.noteResponseHeaders(new Headers({ 'x-codex-turn-state': 'fresh' }), next);
+	assert.equal(gpt.buildHeaders(auth, '', continuation())['x-codex-turn-state'], 'fresh');
+	assert.equal(gpt.buildHeaders({ ...auth, accountId: 'account-b' }, '', continuation())['x-codex-turn-state'], undefined);
 });
 // Cache affinity (§2.7): session-id/thread-id headers mirror the body's
 // prompt_cache_key; the x-codex-turn-state sticky token is captured from the

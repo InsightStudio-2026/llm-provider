@@ -25,6 +25,8 @@
 import * as vscode from "vscode";
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { conversationCacheKey, PrefixDiagnostics } from "./chatgpt_cache";
+import { GptProgress } from './chatgpt_progress';
+import type { Activity } from './chatgpt_window';
 import type { ModelBillingFacts } from "./model_description";
 import { applyChatGptRequestBodyHooks, applyPersistentMode } from "./responses";
 import type { RequestKind } from "./request_kind";
@@ -128,6 +130,8 @@ export interface HeadersRequestContext {
 	/** Whether the host history ends with a user message — a NEW turn.
 	 * Sticky turn state must not leak across turns (codex contract). */
 	readonly isNewTurn?: boolean;
+	/** Bound to the exact account and turn that sent this request. */
+	acceptTurnState?: (state: string) => void;
 }
 
 export interface EffortRequestContext {
@@ -145,7 +149,8 @@ export interface BackendDescriptor {
 	streamIdleTimeout?(variant: CatalogEntry): number;
 	createChatNormalizer?(): { normalize(chunk: Record<string, unknown>): Record<string, unknown>; finish(): Record<string, unknown> };
 	recordEstimatedUsage?(variant: CatalogEntry, auth: AuthMaterial, inputTokens: number, outputText: string, reasoning: string): void;
-	recordUsage?(variant: CatalogEntry, auth: AuthMaterial, usage: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }): void;
+	recordUsage?(variant: CatalogEntry, auth: AuthMaterial, usage: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }, toolContinuation?: boolean): void;
+	startProgress?(auth: AuthMaterial): GptProgress;
 	/** Leave unreported Responses cache counts unknown in host usage. */
 	readonly preserveUnknownResponsesCacheUsage?: boolean;
 	readonly nonThinkingOutputLimit?: number;
@@ -209,13 +214,8 @@ export interface BackendDescriptor {
 	 * CC-shaped bytes to a Responses endpoint and fail every request. */
 	readonly forceProtocol?: "chat-completions" | "responses";
 	buildHeaders(auth: AuthMaterial, userAgent: string, request?: HeadersRequestContext): Record<string, string>;
-	/** Feed a Responses HTTP response's headers back to the backend (GPT
-	 * captures the `x-codex-turn-state` sticky-routing token). */
-	noteResponseHeaders?(headers: Headers, conversationId?: unknown): void;
-	/** Feed a parsed Responses SSE event back to the backend (GPT captures
-	 * `response.metadata` turn-state headers). Returns true when the event
-	 * was fully consumed and must not reach the provider's switch. */
-	noteResponsesEvent?(evt: Record<string, unknown>, conversationId?: unknown): boolean;
+	noteResponseHeaders?(headers: Headers, request: HeadersRequestContext, progress?: GptProgress): void;
+	noteResponsesEvent?(evt: Record<string, unknown>, request: HeadersRequestContext, progress?: GptProgress): boolean;
 	/**
 	 * Request-body post-pass. DeepSeek returns the body unchanged
 	 * (byte-identical path); GPT injects store:false and
@@ -770,7 +770,8 @@ export interface CreateChatGptDescriptorOptions {
 		prompt_tokens?: number;
 		completion_tokens?: number;
 		prompt_cache_hit_tokens?: number;
-	}) => void;
+	}, account: string, tool: boolean) => void;
+	readonly onActivity?: (account: string, activity: Activity) => (() => void) | undefined;
 }
 
 /**
@@ -799,22 +800,8 @@ export function createChatGptDescriptor(
 	 * skill, then looped 130+ turns mutating sentinel values against the
 	 * harness's XOR selector validation (~150K input tokens per retry). */
 	const skillFailureStreak = new Map<string, number>();
-	/** Per-conversation sticky-routing token (`x-codex-turn-state`).
-	 * The codex backend routes a turn's requests to the machine holding its
-	 * prompt-cache prefix via this token: the server issues it on the first
-	 * response (HTTP header or `response.metadata` SSE event) and the client
-	 * replays it on every subsequent request WITHIN the turn, never across
-	 * turns (codex-rs ModelClientSession contract). Without it each request
-	 * lands on a random machine — observed live as ~1/3 cache-hit alternation
-	 * and zero-hit bursts despite a byte-stable prefix. */
-	const turnStateByConversation = new Map<string, string>();
-	const rememberTurnState = (conversationId: string, state: string) => {
-		// OnceLock semantics: the FIRST token of a turn wins; later frames
-		// must not overwrite it (codex-rs turn_state.set is set-once).
-		if (turnStateByConversation.has(conversationId)) { return; }
-		turnStateByConversation.set(conversationId, state);
-		if (turnStateByConversation.size > 32) { turnStateByConversation.delete(turnStateByConversation.keys().next().value!); }
-	};
+	// A late response can fill its original cell but never a newer turn's.
+	const turnStateByConversation = new Map<string, { token?: string }>();
 	const SKILL_SENTINELS: ReadonlySet<string> = new Set([
 		"invalid", "unused", "none", "null", "n/a", "na", "nil",
 		"x", "y", "a", "b", "placeholder", "dummy", "test", "undefined",
@@ -975,29 +962,35 @@ export function createChatGptDescriptor(
 			// header". Same value as the body's prompt_cache_key. The sticky
 			// turn token pins the turn's requests to one cache-holding machine.
 			const key = conversationCacheKey(request?.conversationId);
-			if (key && chatgptConfig().get<boolean>("usePromptCacheKey", true)) {
+			if (request) { request.acceptTurnState = undefined; }
+			if (!chatgptConfig().get<boolean>("usePromptCacheKey", true)) {
+				turnStateByConversation.clear();
+			} else if (key && request) {
 				headers["session-id"] = key;
 				headers["thread-id"] = key;
-				const convKey = String(request?.conversationId);
-				if (request?.isNewTurn) { turnStateByConversation.delete(convKey); }
-				const state = turnStateByConversation.get(convKey);
-				if (state) { headers["x-codex-turn-state"] = state; }
+				const scope = JSON.stringify([material.accountId || conversationCacheKey(material.token), key]);
+				const cell: { token?: string } = request.isNewTurn ? {} : turnStateByConversation.get(scope) ?? {};
+				turnStateByConversation.delete(scope);
+				turnStateByConversation.set(scope, cell);
+				if (turnStateByConversation.size > 32) { turnStateByConversation.delete(turnStateByConversation.keys().next().value!); }
+				if (cell.token) { headers["x-codex-turn-state"] = cell.token; }
+				request.acceptTurnState = value => { cell.token ??= value; };
 			}
 			return headers;
 		},
-		noteResponseHeaders(headers: Headers, conversationId?: unknown) {
-			if (typeof conversationId !== "string") { return; }
+		noteResponseHeaders(headers, request, progress) {
 			const state = headers.get("x-codex-turn-state");
-			if (state) { rememberTurnState(String(conversationId), state); }
+			if (state) { progress?.turnState('http'); request.acceptTurnState?.(state); }
 		},
-		noteResponsesEvent(evt: Record<string, unknown>, conversationId?: unknown): boolean {
+		noteResponsesEvent(evt, request, progress): boolean {
 			if (evt.type !== "response.metadata") { return false; }
-			if (typeof conversationId === "string") {
+			if (evt.headers) {
 				const headers = evt.headers as Record<string, unknown> | undefined;
 				if (headers && typeof headers === "object") {
 					for (const [name, value] of Object.entries(headers)) {
 						if (name.toLowerCase() === "x-codex-turn-state" && typeof value === "string" && value) {
-							rememberTurnState(conversationId, value);
+							progress?.turnState('metadata');
+							request.acceptTurnState?.(value);
 						}
 					}
 				}
@@ -1151,8 +1144,11 @@ export function createChatGptDescriptor(
 			}
 		},
 
-		recordUsage(_variant, _auth, usage): void {
-			opts.onUsage?.(usage);
+		startProgress(auth) {
+			return new GptProgress(opts.log, activity => opts.onActivity?.(auth.accountId ?? '', activity));
+		},
+		recordUsage(_variant, auth, usage, tool = false): void {
+			opts.onUsage?.(usage, auth.accountId ?? '', tool);
 		},
 	};
 }

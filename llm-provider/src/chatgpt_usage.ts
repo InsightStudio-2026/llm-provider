@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { GptWindow, STALL_MS, type Activity } from './chatgpt_window';
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { defaultCodexHome } from "./chatgpt_catalog";
 import { buildQuotaBarSvgDataUri, createSourceStatusItem, formatResetCountdown } from "./model_status_bar";
@@ -102,14 +103,13 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 	private readonly auth: ChatGptAuthManager;
 	private summary: ChatGptUsageSummary | undefined;
 	private lastError: string | undefined;
-	private sessionRequests = 0;
-	private sessionPromptTokens = 0;
-	private sessionCompletionTokens = 0;
-	private sessionCacheKnownRequests = 0;
-	private sessionCacheKnownPromptTokens = 0;
-	private sessionCachedTokens = 0;
+	private stats = new GptWindow(undefined, '');
+	private account?: string;
+	private timer?: NodeJS.Timeout;
+	private polling = false;
+	private closing?: Promise<void>;
 
-	constructor(private readonly log?: (message: string) => void) {
+	constructor(private readonly log?: (message: string) => void, private readonly root?: string) {
 		this.item = createSourceStatusItem("gpt", 97);
 		this.item.command = REFRESH_CHATGPT_USAGE_COMMAND;
 		this.auth = new ChatGptAuthManager({
@@ -120,19 +120,56 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 			log: log ?? (() => {}),
 		});
 		this.render();
+		if (root) {
+			this.timer = setInterval(() => void this.sync(), 5_000);
+			void this.sync();
+		}
 	}
 
-	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens?: number): void {
-		const input = tokenCount(promptTokens);
-		this.sessionRequests += 1;
-		this.sessionPromptTokens += input;
-		this.sessionCompletionTokens += tokenCount(completionTokens);
-		if (cachedTokens !== undefined && Number.isFinite(cachedTokens)) {
-			this.sessionCacheKnownRequests += 1;
-			this.sessionCacheKnownPromptTokens += input;
-			this.sessionCachedTokens += Math.min(input, tokenCount(cachedTokens));
+	private selectAccount() {
+		let auth;
+		try { auth = this.auth.tryRead(); } catch { return false; }
+		const account = auth?.accountId;
+		if (this.account !== account) {
+			void this.stats.close();
+			this.account = account;
+			this.summary = undefined;
+			this.lastError = undefined;
+			this.stats = new GptWindow(this.root, account ?? '', this.log);
 		}
-		this.render();
+		return !!auth;
+	}
+
+	async sync() {
+		if (this.closing || this.polling) { return; }
+		this.polling = true;
+		try {
+			await this.stats.poll();
+			this.render();
+		} catch { /* An unavailable credential file must not stop subsequent polls. */ }
+		finally { this.polling = false; }
+	}
+
+	startActivity(accountId: string, activity: Activity) {
+		if (this.closing || !this.selectAccount() || accountId !== this.account) { return; }
+		const stats = this.stats;
+		stats.active.add(activity);
+		void stats.publish();
+		this.render(true);
+		return () => {
+			if (!stats.active.delete(activity)) { return; }
+			void stats.publish();
+			this.render();
+		};
+	}
+
+	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens?: number, tool = false, accountId?: string): void {
+		if (this.closing || !this.selectAccount()) { return; }
+		if (accountId !== undefined && accountId !== this.account) { this.render(); return; }
+		const input = tokenCount(promptTokens);
+		const cached = cachedTokens !== undefined && Number.isFinite(cachedTokens) ? Math.min(input, tokenCount(cachedTokens)) : undefined;
+		this.stats.record({ at: Date.now(), input, output: tokenCount(completionTokens), cached, tool });
+		this.render(true);
 	}
 
 	async refresh(): Promise<void> {
@@ -162,6 +199,7 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 				throw new Error(`HTTP ${response.status}`);
 			}
 			const body = await response.json();
+			if (this.closing || !this.selectAccount() || resolved.accountId !== this.account) { return; }
 			this.summary = parseChatGptUsage(body);
 			this.lastError = undefined;
 		} catch (error) {
@@ -171,8 +209,10 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		this.render();
 	}
 
-	render(): void {
-		const hasAuth = this.auth.tryRead() !== undefined;
+	render(hasAuth?: boolean): void {
+		if (this.closing) { return; }
+		hasAuth ??= this.selectAccount();
+		const totals = this.stats.read();
 		if (this.summary?.primaryWindow || this.summary?.secondaryWindow) {
 			const parts: string[] = [];
 			if (this.summary.primaryWindow) {
@@ -187,18 +227,18 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 				this.summary.secondaryWindow?.remainingPercent ?? 100,
 			);
 			this.item.backgroundColor = lowest < 20 ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
-		} else if (this.sessionRequests > 0) {
-			this.item.text = `$(hubot) GPT ${this.sessionRequests} 次请求`;
+		} else if (totals.requests > 0) {
+			this.item.text = `$(hubot) GPT ${totals.requests} 次请求`;
 			this.item.backgroundColor = undefined;
 		} else {
 			this.item.text = hasAuth ? "$(hubot) GPT 已就绪" : "$(hubot) GPT 未登录";
 			this.item.backgroundColor = undefined;
 		}
-		this.item.tooltip = this.buildTooltip(hasAuth);
+		this.item.tooltip = this.buildTooltip(hasAuth, totals);
 		this.item.show();
 	}
 
-	private buildTooltip(hasAuth: boolean): vscode.MarkdownString {
+	private buildTooltip(hasAuth: boolean, totals: ReturnType<GptWindow['read']>): vscode.MarkdownString {
 		const md = new vscode.MarkdownString("", true);
 		md.supportHtml = true;
 		md.supportThemeIcons = true;
@@ -226,17 +266,25 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 			const creditText = this.summary.credits.unlimited ? "无限" : String(this.summary.credits.balance ?? "0");
 			md.appendMarkdown(`**Credits 余额**：${creditText}\n\n`);
 		}
-		if (this.sessionRequests > 0) {
-			const cacheHitRate = this.sessionCacheKnownPromptTokens > 0
-				? `（${((this.sessionCachedTokens / this.sessionCacheKnownPromptTokens) * 100).toFixed(1)}%）`
-				: "";
-			const cacheHits = this.sessionCacheKnownRequests > 0 ? this.sessionCachedTokens.toLocaleString() + cacheHitRate : "未知";
-			const unknownRequests = this.sessionRequests - this.sessionCacheKnownRequests;
-			const unknownInput = this.sessionPromptTokens - this.sessionCacheKnownPromptTokens;
+		const { requests, input, output, known, knownInput, cached, toolHits, toolInput, latest, active } = totals;
+		const scope = this.stats.shared ? '本机同账号 · 全部窗口' : '仅本扩展宿主';
+		md.appendMarkdown(`**${scope} · 最近 30 分钟**\n\n`);
+		if (active.length) {
+			const oldest = active.reduce((a, b) => a.progress < b.progress ? a : b);
+			const wait = Math.max(0, Date.now() - oldest.progress);
+			const phase = { connecting: '等待响应头', waiting: '等待首个输出', streaming: '接收输出' }[oldest.phase];
+			md.appendMarkdown(`$(sync) ${active.length} 个请求进行中 · ${phase} · ${Math.floor(wait / 1000)} 秒无新进展${wait >= STALL_MS ? ' $(warning) 等待较久' : ''}\n\n`);
+		}
+		if (latest) {
+			const rate = (hits: number | undefined, total: number) => hits !== undefined && total > 0 ? `${(100 * hits / total).toFixed(1)}%` : '未知';
+			const hits = known ? cached.toLocaleString() + (knownInput ? `（${rate(cached, knownInput)}）` : '') : '未知';
 			md.appendMarkdown(
-				`**本窗口会话统计**：${this.sessionRequests} 次请求 · 输入 ${this.sessionPromptTokens.toLocaleString()} · 输出 ${this.sessionCompletionTokens.toLocaleString()} · 缓存命中 ${cacheHits}\n\n` +
-				`**缓存数据覆盖**：已知 ${this.sessionCacheKnownRequests} 次请求（输入 ${this.sessionCacheKnownPromptTokens.toLocaleString()}） · 未知 ${unknownRequests} 次请求（输入 ${unknownInput.toLocaleString()}）\n\n`,
+				`${requests} 次请求 · 输入 ${input.toLocaleString()} · 输出 ${output.toLocaleString()} · 缓存命中 ${hits}\n\n` +
+				`**最近一次** ${rate(latest.cached, latest.input)} · **工具续轮** ${toolInput ? rate(toolHits, toolInput) : '暂无数据'}\n\n` +
+				`**缓存数据覆盖**：已知 ${known} 次请求（输入 ${knownInput.toLocaleString()}） · 未知 ${requests - known} 次请求（输入 ${(input - knownInput).toLocaleString()}）\n\n`,
 			);
+		} else {
+			md.appendMarkdown('暂无已报告的 GPT 请求用量。\n\n');
 		}
 		if (!this.summary?.primaryWindow && !this.summary?.secondaryWindow) {
 			md.appendMarkdown(
@@ -251,7 +299,13 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		return md;
 	}
 
+	shutdown(): Promise<void> {
+		clearInterval(this.timer);
+		return this.closing ??= this.stats.close();
+	}
+
 	dispose(): void {
+		void this.shutdown();
 		this.item.dispose();
 	}
 }
