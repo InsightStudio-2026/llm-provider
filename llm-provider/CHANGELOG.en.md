@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.94] - 2026-12-12
+
+- Fix the root cause of low GPT cache-hit rates: requests lacked the official Codex client's cache-affinity signals — the `session-id`/`thread-id` headers (the server routes by them to the machine holding the cached prefix) and the `x-codex-turn-state` sticky-routing token (pins a turn's requests to one machine). 1,298 logged requests showed a byte-stable prefix yet ~1/3 alternating hits and whole zero-hit bursts from random machine placement. The adapter now sends the session headers per the official contract (same value and setting gate as the cache routing key), captures the sticky token from response headers and `response.metadata` stream events (set-once), replays it within the turn, resets it on each new user turn as the contract requires, and isolates it per conversation. The cache statistics themselves were audited and are correct: hit counts are the official per-request reporting, with zero and unknown strictly distinguished.
+
 ## [1.5.93] - 2026-12-12
 
 - Break degenerate GPT `skill` retry loops: the model occasionally invents a skill name (e.g. `review-inapplicable-placeholder-review`) and retries with sentinel selector values (`server:"invalid"`, `uri:"unused"`, …), each retry billing the full input (one observed loop: 137 retries, ~21M input tokens). After two or more consecutive skill failures in the same conversation, obvious sentinel placeholders on the other selector are stripped so the harness resolves the skill selector and its not-found error lists the real skills — ending the loop honestly. Plausible MCP selector conflicts pass through untouched; a successful skill result resets the streak.

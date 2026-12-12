@@ -25,7 +25,7 @@ import { fetchWithRetry } from "./transport";
 import { readSseLines } from "./sse";
 import type { VisionProcessor } from "./vision_plugin";
 
-import { convertTools, convertMessages, tryParseJSONObject, validateRequest } from "./utils";
+import { convertTools, convertMessages, tryParseJSONObject, validateRequest, isToolResultPart } from "./utils";
 import { applyCrossBackendHygiene } from "./cross_backend_hygiene";
 import { reconcileToolPairs } from "./tool_pairing";
 import { buildModelTooltip } from "./model_description";
@@ -80,6 +80,15 @@ function getApiProtocol(): ApiProtocol {
 		.getConfiguration("deepseekv4")
 		.get<string>("apiProtocol", "chat-completions");
 	return raw === "responses" ? "responses" : "chat-completions";
+}
+
+/** Whether the host history starts a NEW user turn (vs. an agent-loop
+ * continuation whose last message carries tool results). Sticky turn state
+ * (GPT cache routing) must reset at turn boundaries — codex contract. */
+function isNewTurnHistory(messages: readonly LanguageModelChatRequestMessage[]): boolean {
+	const last = messages[messages.length - 1];
+	if (!last || last.role !== vscode.LanguageModelChatMessageRole.User) { return false; }
+	return !(last.content ?? []).some((part) => isToolResultPart(part));
 }
 
 /**
@@ -1797,7 +1806,10 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 						// Full AuthMaterial (token + accountId): the GPT backend's
 						// ChatGPT-Account-Id header comes from accountId — passing a
 						// bare token would silently drop it.
-						headers: this.backend.buildHeaders(auth, this.userAgent),
+						headers: this.backend.buildHeaders(auth, this.userAgent, {
+							conversationId: ctx.conversationId,
+							isNewTurn: isNewTurnHistory(messages),
+						}),
 						body: wellFormedJsonStringify(finalBody),
 						signal: abort.signal,
 					};
@@ -1827,7 +1839,10 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 							endpoint,
 							{
 								method: "POST",
-								headers: this.backend.buildHeaders(recovered, this.userAgent),
+								headers: this.backend.buildHeaders(recovered, this.userAgent, {
+									conversationId: ctx.conversationId,
+									isNewTurn: isNewTurnHistory(messages),
+								}),
 								body: wellFormedJsonStringify(finalBody),
 								signal: retryAbort.signal,
 							},
@@ -1867,6 +1882,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			if (!response.body) {
 				throw new Error(`No response body from the ${this.backend.errorLabel} API`);
 			}
+			this.backend.noteResponseHeaders?.(response.headers, ctx.conversationId);
 			// F-7 liveness indicator: backends that don't surface reasoning
 			// (GPT's planning narration stays hidden by design) would
 			// otherwise leave the UI silent for the entire reasoning phase
@@ -2351,6 +2367,7 @@ const parsed = parseResponsesEventLine(line);
 						continue;
 					}
 
+					if (this.backend.noteResponsesEvent?.(evt, ctx.conversationId)) { continue; }
 					const type = (evt.type as string) ?? (evt.event as string) ?? currentEvent;
 					switch (type) {
 						case "response.reasoning_text.delta": {

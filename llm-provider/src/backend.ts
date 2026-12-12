@@ -121,6 +121,15 @@ export interface BackendFeatures {
  * Per-backend descriptor injected into the provider constructor.
  * See the module comment for the design rationale.
  */
+/** Per-request context for header assembly (GPT cache-affinity headers). */
+export interface HeadersRequestContext {
+	/** Host conversation id (BYOK bridge `_conversationId`). */
+	readonly conversationId?: unknown;
+	/** Whether the host history ends with a user message — a NEW turn.
+	 * Sticky turn state must not leak across turns (codex contract). */
+	readonly isNewTurn?: boolean;
+}
+
 export interface EffortRequestContext {
 	/** Caller-scoped override (upstream pattern): an internal proxy pass can
 	 * force a specific effort without mutating the persisted user choice. */
@@ -199,7 +208,14 @@ export interface BackendDescriptor {
 	 * shaped bodies, so a global "chat-completions" default would send
 	 * CC-shaped bytes to a Responses endpoint and fail every request. */
 	readonly forceProtocol?: "chat-completions" | "responses";
-	buildHeaders(auth: AuthMaterial, userAgent: string): Record<string, string>;
+	buildHeaders(auth: AuthMaterial, userAgent: string, request?: HeadersRequestContext): Record<string, string>;
+	/** Feed a Responses HTTP response's headers back to the backend (GPT
+	 * captures the `x-codex-turn-state` sticky-routing token). */
+	noteResponseHeaders?(headers: Headers, conversationId?: unknown): void;
+	/** Feed a parsed Responses SSE event back to the backend (GPT captures
+	 * `response.metadata` turn-state headers). Returns true when the event
+	 * was fully consumed and must not reach the provider's switch. */
+	noteResponsesEvent?(evt: Record<string, unknown>, conversationId?: unknown): boolean;
 	/**
 	 * Request-body post-pass. DeepSeek returns the body unchanged
 	 * (byte-identical path); GPT injects store:false and
@@ -783,6 +799,22 @@ export function createChatGptDescriptor(
 	 * skill, then looped 130+ turns mutating sentinel values against the
 	 * harness's XOR selector validation (~150K input tokens per retry). */
 	const skillFailureStreak = new Map<string, number>();
+	/** Per-conversation sticky-routing token (`x-codex-turn-state`).
+	 * The codex backend routes a turn's requests to the machine holding its
+	 * prompt-cache prefix via this token: the server issues it on the first
+	 * response (HTTP header or `response.metadata` SSE event) and the client
+	 * replays it on every subsequent request WITHIN the turn, never across
+	 * turns (codex-rs ModelClientSession contract). Without it each request
+	 * lands on a random machine — observed live as ~1/3 cache-hit alternation
+	 * and zero-hit bursts despite a byte-stable prefix. */
+	const turnStateByConversation = new Map<string, string>();
+	const rememberTurnState = (conversationId: string, state: string) => {
+		// OnceLock semantics: the FIRST token of a turn wins; later frames
+		// must not overwrite it (codex-rs turn_state.set is set-once).
+		if (turnStateByConversation.has(conversationId)) { return; }
+		turnStateByConversation.set(conversationId, state);
+		if (turnStateByConversation.size > 32) { turnStateByConversation.delete(turnStateByConversation.keys().next().value!); }
+	};
 	const SKILL_SENTINELS: ReadonlySet<string> = new Set([
 		"invalid", "unused", "none", "null", "n/a", "na", "nil",
 		"x", "y", "a", "b", "placeholder", "dummy", "test", "undefined",
@@ -925,12 +957,12 @@ export function createChatGptDescriptor(
 		forceProtocol: "responses",
 		preserveUnknownResponsesCacheUsage: true,
 
-		buildHeaders(material: AuthMaterial, _userAgent: string) {
+		buildHeaders(material: AuthMaterial, _userAgent: string, request?: HeadersRequestContext) {
 			// Low-profile principle (§7.3): mirror the official CLI header set —
 			// the originator/User-Agent pair is the client identity, NOT the
 			// shared extension UA (which stays DeepSeek-side only).
 			const originator = chatgptConfig().get<string>("originator") || DEFAULT_ORIGINATOR;
-			return {
+			const headers: Record<string, string> = {
 				"Content-Type": "application/json",
 				Accept: "text/event-stream",
 				Authorization: `Bearer ${material.token}`,
@@ -938,6 +970,41 @@ export function createChatGptDescriptor(
 				originator,
 				"User-Agent": `${originator}/${chatgptConfig().get<string>("clientVersion") || DEFAULT_CLIENT_VERSION} (Windows 11; x86_64)`,
 			};
+			// Cache-affinity contract (§2.7, codex-rs build_session_headers):
+			// "ChatGPT derives cache affinity from the Responses session-id
+			// header". Same value as the body's prompt_cache_key. The sticky
+			// turn token pins the turn's requests to one cache-holding machine.
+			const key = conversationCacheKey(request?.conversationId);
+			if (key && chatgptConfig().get<boolean>("usePromptCacheKey", true)) {
+				headers["session-id"] = key;
+				headers["thread-id"] = key;
+				const convKey = String(request?.conversationId);
+				if (request?.isNewTurn) { turnStateByConversation.delete(convKey); }
+				const state = turnStateByConversation.get(convKey);
+				if (state) { headers["x-codex-turn-state"] = state; }
+			}
+			return headers;
+		},
+		noteResponseHeaders(headers: Headers, conversationId?: unknown) {
+			if (typeof conversationId !== "string") { return; }
+			const state = headers.get("x-codex-turn-state");
+			if (state) { rememberTurnState(String(conversationId), state); }
+		},
+		noteResponsesEvent(evt: Record<string, unknown>, conversationId?: unknown): boolean {
+			if (evt.type !== "response.metadata") { return false; }
+			if (typeof conversationId === "string") {
+				const headers = evt.headers as Record<string, unknown> | undefined;
+				if (headers && typeof headers === "object") {
+					for (const [name, value] of Object.entries(headers)) {
+						if (name.toLowerCase() === "x-codex-turn-state" && typeof value === "string" && value) {
+							rememberTurnState(conversationId, value);
+						}
+					}
+				}
+			}
+			// Metadata frames carry no output; consuming them keeps the
+			// provider's switch (and its unknown-event logging) quiet.
+			return true;
 		},
 
 		transformRequestBody(

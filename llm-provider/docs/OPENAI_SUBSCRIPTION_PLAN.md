@@ -168,6 +168,35 @@ guides/prompt-caching）。
   断点）；顶层 `instructions` 不能含断点（须放 developer message
   的 `input_text` 块内）；cached tokens 仍计入 rate limit。
 
+**缓存亲和契约（2026-12-12 严查补全，codex-rs main 源码钉死）**：
+
+- **`session-id` / `thread-id` 请求头**：`codex-api/src/requests/
+  headers.rs build_session_headers`；client.rs 注释明文
+  *"ChatGPT derives cache affinity from the Responses session-id
+  header"*。值 = session 派生 cache key（与 body `prompt_cache_key`
+  同源）。**缺此头 = 每请求随机落机**——实测（1298 条 BYOK 用量
+  记录）：前缀字节稳定（append-only、工具/effort/键恒定）仍呈
+  ~1/3 交替命中与整段零命中；命中的请求几乎全量命中前一轮输入
+  （中位 100%），未命中 = 落到无缓存机器。同账号 Copilot 原生
+  通道（`provider:copilot`，`ws:/responses`）同期 94.3% 加权命中
+  ——差距不在上游容量，在客户端亲和信号。
+- **`x-codex-turn-state` 粘性路由令牌**：服务端在回合首个响应
+  下发（HTTP 响应头，或 `response.metadata` SSE 事件的 headers
+  字典，`sse/responses.rs`）；客户端 **set-once** 捕获，回合内
+  所有后续请求（重试/增量/续传）原样回放，**跨回合禁止回放**
+  （`ModelClientSession` 每回合新建；auth 变更清空）。
+- **本扩展适配（1.5.94）**：`buildHeaders` 接受请求上下文——
+  `session-id`/`thread-id` = conversationCacheKey（与 body 键同
+  值，受 usePromptCacheKey 开关门控）；`noteResponseHeaders` +
+  `noteResponsesEvent` 捕获令牌（首值 wins，按会话隔离，LRU 32）；
+  历史尾消息为纯 user 消息 = 新回合 → 清令牌；尾带 tool result
+  = agent 循环续传 → 回放。`response.metadata` 帧被 descriptor
+  消费，不进 provider switch。
+- **统计口径澄清**：`cached_tokens` 为官方 `response.completed`
+  原样回传（0 与缺失严格区分，1.5.89），状态栏按输入加权、剔除
+  未知覆盖——口径无误；`cache_write_tokens` BYOK 桥恒报 0 属桥
+  侧未映射，非上游未写入（勿据此判断缓存失效）。
+
 ### 2.8 宿主机制（fork 侧一手核实）
 
 > 路径相对 `InsightOS/shells/Investment/vscode`。全部 HIGH 置信

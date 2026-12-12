@@ -18,6 +18,7 @@ const vscode = {
 	LanguageModelTextPart: class { constructor(value) { this.value = value; } },
 	LanguageModelThinkingPart: class { constructor(value, id, metadata) { this.value = value; this.id = id; this.metadata = metadata; } },
 	LanguageModelToolCallPart: class { constructor(callId, name, input) { this.callId = callId; this.name = name; this.input = input; } },
+	LanguageModelToolResultPart: class { constructor(callId, content) { this.callId = callId; this.content = content; } },
 	LanguageModelChatMessageRole: { User: 1, Assistant: 2 },
 	LanguageModelChatToolMode: { Required: 2 },
 	LanguageModelDataPart: { json: (value, mimeType) => ({ value, mimeType }) },
@@ -33,6 +34,7 @@ let sent = [];
 let streamMode = "normal";
 let fixtureEvents;
 let responsesUsage;
+let responseHeaders;
 const skillCases = [
 	["skill", { skill: "fixture-skill", server: "", uri: "" }, { skill: "fixture-skill" }],
 	["skill", { skill: "", server: "fixture-server", uri: "fixture-uri" }, { server: "fixture-server", uri: "fixture-uri" }],
@@ -42,7 +44,7 @@ const skillCases = [
 ];
 async function mockFetch(url, init) {
 	const body = JSON.parse(init.body);
-	sent.push({ url, body });
+	sent.push({ url, body, headers: init.headers });
 	let sse = url.endsWith("/responses")
 		? 'data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
 		: 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
@@ -101,7 +103,7 @@ async function mockFetch(url, init) {
 		sse = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
 	}
 	if (fixtureEvents) sse = fixtureEvents.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
-	return new Response(sse, { status: 200 });
+	return new Response(sse, { status: 200, headers: responseHeaders });
 }
 const modules = new Map();
 function load(name) {
@@ -466,11 +468,61 @@ await check("GPT summary headings glued inside one segment are split into paragr
 		);
 	} finally { streamMode = "normal"; }
 });
+// Cache affinity (§2.7): session-id/thread-id headers mirror the body's
+// prompt_cache_key; the x-codex-turn-state sticky token is captured from the
+// response (HTTP header or response.metadata SSE) and replayed within the
+// turn, never across turns.
+await check("cache affinity: session headers, sticky turn-state capture/replay/reset", async () => {
+	const conversationId = "fixture-affinity-session";
+	const options = { modelOptions: { _conversationId: conversationId } };
+	const toolLoopMessages = [
+		{ role: 2, content: [new vscode.LanguageModelToolCallPart("aff-1", "fixture", {})] },
+		{ role: 1, content: [new vscode.LanguageModelToolResultPart("aff-1", [new vscode.LanguageModelTextPart("tool output")])] },
+	];
+	try {
+		// First request of a turn: session headers present, no stale token.
+		responseHeaders = { "x-codex-turn-state": "sticky-token-A" };
+		const first = await request(gpt, astra, "main-agent", options);
+		assert.equal(first.body.prompt_cache_key !== undefined, true);
+		assert.equal(sent[0].headers["session-id"], first.body.prompt_cache_key);
+		assert.equal(sent[0].headers["thread-id"], first.body.prompt_cache_key);
+		assert.equal(sent[0].headers["x-codex-turn-state"], undefined);
+		// Agent-loop continuation (history ends with a tool result): replay.
+		const cont = await request(gpt, astra, "main-agent", options, toolLoopMessages);
+		assert.equal(sent[0].headers["x-codex-turn-state"], "sticky-token-A");
+		assert.equal(sent[0].headers["session-id"], cont.body.prompt_cache_key);
+		// Set-once: a different token on a later response must not overwrite.
+		responseHeaders = { "x-codex-turn-state": "sticky-token-B" };
+		await request(gpt, astra, "main-agent", options, toolLoopMessages);
+		assert.equal(sent[0].headers["x-codex-turn-state"], "sticky-token-A");
+		// New user turn: token resets; the new response issues a fresh token.
+		const nextTurn = await request(gpt, astra, "main-agent", options);
+		assert.equal(sent[0].headers["x-codex-turn-state"], undefined);
+		await request(gpt, astra, "main-agent", options, toolLoopMessages);
+		assert.equal(sent[0].headers["x-codex-turn-state"], "sticky-token-B");
+		// response.metadata SSE frames also carry the token and are consumed
+		// silently (no empty-output noise, no unknown-event handling).
+		responseHeaders = undefined;
+		fixtureEvents = [
+			{ type: "response.metadata", headers: { "X-Codex-Turn-State": "sticky-token-C" } },
+			{ type: "response.output_text.delta", delta: "ok" },
+			{ type: "response.completed", response: {} },
+		];
+		const viaSse = await request(gpt, astra, "main-agent", options);
+		assert.ok(viaSse.parts.some(p => p.value === "ok"));
+		fixtureEvents = undefined;
+		await request(gpt, astra, "main-agent", options, toolLoopMessages);
+		assert.equal(sent[0].headers["x-codex-turn-state"], "sticky-token-C");
+		// Other conversations are isolated.
+		const other = await request(gpt, astra, "main-agent", { modelOptions: { _conversationId: "fixture-affinity-other" } }, toolLoopMessages);
+		assert.equal(sent[0].headers["x-codex-turn-state"], undefined);
+		assert.notEqual(sent[0].headers["session-id"], other.body.prompt_cache_key === undefined ? "" : first.body.prompt_cache_key);
+	} finally { responseHeaders = undefined; fixtureEvents = undefined; }
+});
 // Skill sentinel repair: a degenerate retry loop (invented skill name +
 // sentinel server/uri values) is stripped only after ≥2 consecutive skill
 // failures in the same conversation, only when the skill tool is advertised,
 // and never for plausible real MCP selectors.
-vscode.LanguageModelToolResultPart = class { constructor(callId, content) { this.callId = callId; this.content = content; } };
 const skillFailureHistory = (n, { lastSuccess = false } = {}) => {
 	const out = [];
 	for (let i = 0; i < n; i++) {
