@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.92] - 2026-12-12
+
+- GPT persistent mode (official 2026-12-11 release with GPT-6.3 Astra): when the Codex catalog advertises support (a listed `persistent` level plus server-authored instructions), the picker gains an **∞ Persistent（更多额度）** entry — the same upstream model working autonomously for longer per turn (official budget up to 24 hours) at higher quota usage. Requests follow the Codex wire shape (`reasoning.effort:"disabled"` plus the catalog's persistent-mode instructions and a per-request refreshed deadline appended as a trailing developer message); no unverified parameters are sent, and `persistent` never enters the effort enum. Time-bookkeeping stream items (deadline, clock) are ignored safely — clock calls never surface as host tool calls, and turns containing only time items still count as genuinely empty. BYOK turns end at the final answer: cross-turn sleep monitoring is out of scope. Catalog gaps reuse the same five-minute retention semantics as Fast.
+
 ## [1.5.91] - 2026-12-10
 
 - When a GPT stream ends without visible text or a tool call, recover available assistant text, refusal text, or completed function calls from its final events without resending the request. Normal streams are not replayed. Reasoning alone and unfinished tool calls are not turned into answers. The output channel distinguishes `responses.recovered_output` from `responses.empty_output`.

@@ -465,5 +465,81 @@ await check("GPT summary headings glued inside one segment are split into paragr
 		);
 	} finally { streamMode = "normal"; }
 });
+// Persistent mode (§2.9): wire effort "disabled", client-injected catalog
+// instructions + rendered deadline, and tolerance for time bookkeeping items.
+const persistentInstructions = '## Overview\nYou are now in persistent mode.\nCall `update_up_next` before sleep. Use functions.send_message_to_user_async when available.';
+const persistentBudget = { instructions: 'Use your 24-hour time budget fully.', deadline_template: 'The task deadline is {{ deadline }}.', budget_seconds: 86400, refresh_interval_seconds: 43200 };
+const persistentAstra = {
+	...astra, id: `${astra.id}-persistent`, persistent: true, configurationSchema: {},
+	persistentInstructions, persistentTurnBudget: persistentBudget,
+};
+await check('persistent wire: disabled effort, catalog instructions, rendered deadline, unchanged contract', async () => {
+	const { body, snapshot } = await request(gpt, persistentAstra, 'main-agent', { modelConfiguration: { reasoningEffort: 'high' } });
+	assert.equal(body.model, astra.apiModel);
+	assert.equal(body.reasoning.effort, 'disabled');
+	assert.equal(body.reasoning.summary, 'auto');
+	assert.equal(body.store, false);
+	assert.equal(body.max_output_tokens, undefined);
+	assert.equal(Object.hasOwn(body, 'service_tier'), false);
+	assert.equal(snapshot.thinking, true);
+	const last = body.input[body.input.length - 1];
+	assert.equal(last.type, 'message');
+	assert.equal(last.role, 'developer');
+	const text = last.content[0].text;
+	assert.ok(text.startsWith('<persistent_mode>\n'));
+	assert.ok(text.includes('You are now in persistent mode.'));
+	assert.ok(text.includes('</persistent_mode>'));
+	assert.ok(text.includes('Use your 24-hour time budget fully.'));
+	assert.match(text, /The task deadline is \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\./);
+	assert.ok(!text.includes('{{ deadline }}'));
+	assert.ok(text.includes('update_up_next (unavailable in this client — do not call)'));
+	assert.ok(text.includes('send_message_to_user_async (unavailable in this client — do not call)'));
+	assert.ok(text.includes('no sleep, goal or background-monitoring tools'));
+	// The injected item is append-only: the replayed prefix stays identical.
+	const standard = (await request(gpt, astra, 'main-agent', {})).body;
+	assert.deepEqual(body.input.slice(0, -1), standard.input);
+});
+await check('persistent wire: no instructions means no injection; default budget when omitted', async () => {
+	const bare = { ...persistentAstra, persistentInstructions: undefined };
+	const body = (await request(gpt, bare, 'main-agent', {})).body;
+	assert.equal(body.reasoning.effort, 'disabled');
+	assert.ok(!JSON.stringify(body.input).includes('<persistent_mode>'));
+	const noBudget = { ...persistentAstra, persistentTurnBudget: undefined };
+	const text = (await request(gpt, noBudget, 'main-agent', {})).body.input.at(-1).content[0].text;
+	assert.match(text, /The task deadline is \d{4}-/);
+});
+await check('persistent stream: time bookkeeping items are ignored, real output survives', async () => {
+	const message = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] };
+	const events = [
+		{ type: 'response.output_item.added', item: { type: 'reasoning_deadline', id: 'rd_1', deadline: '2026-12-13T07:00:00Z', reason: 'activated' } },
+		{ type: 'response.output_item.done', item: { type: 'reasoning_deadline', id: 'rd_1', deadline: '2026-12-13T07:00:00Z', reason: 'activated' } },
+		{ type: 'response.output_item.done', item: { type: 'current_time_reminder', id: 'ct_1', current_time: '2026-12-12T07:10:00Z' } },
+		{ type: 'response.output_item.done', item: { type: 'clock_call', id: 'cc_1', call_id: 'clock-1' } },
+		{ type: 'response.output_item.done', item: { type: 'clock_call_output', id: 'cco_1', call_id: 'clock-1', output: '2026-12-12T07:10:00Z' } },
+		{ type: 'response.output_text.delta', delta: 'answer' },
+		{ type: 'response.completed', response: { output: [
+			{ type: 'reasoning_deadline', id: 'rd_1' }, { type: 'clock_call', id: 'cc_1', call_id: 'clock-1' }, message,
+		], usage: { input_tokens: 100, output_tokens: 20 } } },
+	];
+	try {
+		fixtureEvents = events;
+		const { parts, logs } = await request(gpt, persistentAstra, 'main-agent', {});
+		assert.equal(parts.filter(p => p instanceof vscode.LanguageModelTextPart).map(p => p.value).join(''), 'answer');
+		assert.equal(parts.filter(p => p instanceof vscode.LanguageModelToolCallPart).length, 0);
+		assert.ok(logs.some(s => s.startsWith('responses.persistent_deadline')));
+		assert.ok(!logs.some(s => s.startsWith('responses.empty_output')));
+		// Terminal-only recovery must skip time items and still find the message.
+		fixtureEvents = [events.at(-1)];
+		const recovered = await request(gpt, persistentAstra, 'main-agent', {});
+		assert.equal(recovered.parts.filter(p => p instanceof vscode.LanguageModelTextPart).map(p => p.value).join(''), 'answer');
+		assert.equal(recovered.parts.filter(p => p instanceof vscode.LanguageModelToolCallPart).length, 0);
+		assert.ok(recovered.logs.some(s => s.startsWith('responses.recovered_output')));
+		// A turn with ONLY time items is still genuinely empty — never fabricated.
+		fixtureEvents = [{ type: 'response.completed', response: { output: [{ type: 'reasoning_deadline', id: 'rd_1' }, { type: 'clock_call', id: 'cc_1', call_id: 'clock-1' }] } }];
+		const empty = await request(gpt, persistentAstra, 'main-agent', {});
+		assert.equal(empty.parts.filter(p => p instanceof vscode.LanguageModelTextPart || p instanceof vscode.LanguageModelToolCallPart).length, 0);
+		assert.ok(empty.logs.some(s => s.startsWith('responses.empty_output')));
+	} finally { fixtureEvents = undefined; }
+});
 console.log(`\n=== Provider effort: ${passed} passed, ${failed} failed (mock network/auth only) ===`);
 if (failed > 0) { process.exitCode = 1; }

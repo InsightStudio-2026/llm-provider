@@ -2282,8 +2282,17 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				return "";
 			}).join("");
 		};
+		// Persistent-mode bookkeeping items (§2.9): the server may echo time
+		// items even on the subscription channel. `clock` is a SERVER-hosted
+		// tool — its calls must never surface as host tool calls (nobody could
+		// answer them). They are not visible output either, so recovery and
+		// the empty-turn guard ignore them.
+		const persistentItemKinds: ReadonlySet<string> = new Set([
+			"reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output",
+		]);
 		const emitTool = (item: Record<string, unknown>) => {
 			if (item.status === "incomplete") { return; }
+			if (typeof item.type === "string" && persistentItemKinds.has(item.type)) { return; }
 			const callId = typeof item.call_id === "string" ? item.call_id : "";
 			const name = typeof item.name === "string" ? item.name : "";
 			if (!callId || !name) { throw new Error("Incomplete Responses tool call: missing ID or name"); }
@@ -2420,6 +2429,12 @@ const parsed = parseResponsesEventLine(line);
 						}
 						case "response.output_item.done": {
 							const item = evt.item as Record<string, unknown> | undefined;
+							if (item && typeof item.type === "string" && persistentItemKinds.has(item.type)) {
+								if (item.type === "reasoning_deadline") {
+									this.log("responses.persistent_deadline", { deadline: item.deadline, reason: item.reason });
+								}
+								break;
+							}
 							if (item && item.type === "function_call") {
 								emitTool(item);
 							} else if (gpt && item && !hasText && !emittedCalls.size) {

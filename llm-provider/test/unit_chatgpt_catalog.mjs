@@ -91,6 +91,38 @@ const GOOD_CACHE = {
 		[['gpt-eligible-fast', 'gpt-eligible'], ['gpt-legacy-fast', 'gpt-legacy']]);
 }
 
+// Persistent mode (§2.9): a listed `persistent` level + server instructions
+// yield a pinned `-persistent` alias; `persistent` never enters effort enums.
+{
+	const instructions = '## Overview\nYou are now in persistent mode.';
+	const budget = { instructions: 'Be extremely persistent.', deadline_template: 'The task deadline is {{ deadline }}.', budget_seconds: 86400, refresh_interval_seconds: 43200 };
+	const rows = [
+		{ slug: 'gpt-6.3-astra', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'ultra' }, { effort: 'persistent', description: 'Keep working on long-running tasks' }], default_reasoning_level: 'medium', model_messages: { persistent_instructions: instructions, persistent_turn_budget: budget } },
+		{ slug: 'gpt-old', visibility: 'list', supported_reasoning_levels: ['low', 'medium'], model_messages: { persistent_instructions: instructions } },
+		{ slug: 'gpt-nolevel', visibility: 'list', supported_reasoning_levels: ['low'], model_messages: { persistent_instructions: instructions } },
+		{ slug: 'gpt-noinstr', visibility: 'list', supported_reasoning_levels: ['low', 'persistent'] },
+		{ slug: 'gpt-conflict', visibility: 'list', supported_reasoning_levels: ['low', 'persistent'], model_messages: { persistent_instructions: instructions } },
+		{ slug: 'gpt-conflict-persistent', visibility: 'list', supported_reasoning_levels: ['low'] },
+		{ slug: 'gpt-default-mode', visibility: 'list', supported_reasoning_levels: ['low', 'persistent'], default_reasoning_level: 'persistent', model_messages: { persistent_instructions: instructions } },
+	];
+	const result = loadChatGptCatalog(tmpCache({ models: rows }));
+	const entries = result.entries;
+	assertDeep('persistent aliases only for level+instructions, non-colliding',
+		entries.filter(e => e.persistent).map(e => [e.id, e.apiModel]),
+		[['gpt-6.3-astra-persistent', 'gpt-6.3-astra'], ['gpt-default-mode-persistent', 'gpt-default-mode']]);
+	const base = entries.find(e => e.id === 'gpt-6.3-astra');
+	assertDeep('persistent and ultra stay out of the effort enum', base.reasoningLevels, ['low', 'medium']);
+	assertOk('effort picker never offers persistent', !(base.configurationSchema.properties.reasoningEffort.enum.includes('persistent')));
+	const alias = entries.find(e => e.id === 'gpt-6.3-astra-persistent');
+	assertOk('alias pins the mode without an effort picker', alias.persistent === true && JSON.stringify(alias.configurationSchema) === '{}');
+	assertOk('alias carries server instructions and budget', alias.persistentInstructions === instructions && alias.persistentTurnBudget.budget_seconds === 86400);
+	assertOk('alias keeps thinking budgets and API slug', alias.thinking === true && alias.apiModel === 'gpt-6.3-astra' && alias.serviceTier === undefined);
+	assertOk('instructions without the level do not enable the mode', entries.find(e => e.id === 'gpt-nolevel').persistent === undefined);
+	assertOk('level without instructions does not fabricate a route', !entries.some(e => e.id === 'gpt-noinstr-persistent'));
+	assertOk('persistent catalog default coerces to a real effort', entries.find(e => e.id === 'gpt-default-mode').defaultReasoningLevel === 'low');
+	assertOk('listed row omitting persistent is an explicit withdrawal', result.missingPersistent.has('gpt-nolevel') && !result.missingPersistent.has('gpt-6.3-astra'));
+}
+
 // ---------------------------------------------------------------------------
 console.log("Case 1: dynamic cache — filtering and shape");
 // ---------------------------------------------------------------------------
@@ -418,6 +450,37 @@ console.log("Case 4: default paths honour CODEX_HOME");
 		clock = leaseStart + 300_001;
 		assertOk('retained standard route eventually expires', !ids().includes('gpt-6.2-astra'));
 	} finally { fs.rmSync(file2, { force: true }); fs.rmdirSync(dir2); }
+	// Persistent routes ride the same lease: inconclusive gaps retain them,
+	// an authoritative levels withdrawal stops them immediately (§2.9).
+	const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-persistent-'));
+	const file3 = path.join(dir3, 'cache.json');
+	// Anchor to the real clock: in the full suite this block runs minutes
+	// after start, and a zero-based fake clock would sit in the past.
+	let t3 = Date.now();
+	const logs3 = [];
+	const read3 = createCatalogReader(s => logs3.push(s), () => t3);
+	const pIds = () => read3(file3).entries.map(e => e.id);
+	const full = { slug: 'gpt-6.3-astra', visibility: 'list', supported_reasoning_levels: ['low', 'persistent'], model_messages: { persistent_instructions: 'fixture instructions' } };
+	const write3 = row => fs.writeFileSync(file3, JSON.stringify({ models: [row] }));
+	try {
+		write3(full);
+		assertOk('persistent route available from level+instructions', pIds().includes('gpt-6.3-astra-persistent'));
+		fs.unlinkSync(file3); t3 += 30_000;
+		assertOk('missing file retains the persistent route', pIds().includes('gpt-6.3-astra-persistent') && read3(file3).retained);
+		const leaseStart = t3;
+		write3({ ...full, supported_reasoning_levels: undefined, model_messages: undefined }); t3 += 30_000;
+		assertOk('missing levels/instructions are inconclusive and retain', pIds().includes('gpt-6.3-astra-persistent'));
+		t3 = leaseStart + 300_001;
+		assertOk('persistent lease expires without renewal', !pIds().includes('gpt-6.3-astra-persistent'));
+		write3(full);
+		assertOk('recovery restores the persistent route', pIds().includes('gpt-6.3-astra-persistent'));
+		write3({ ...full, supported_reasoning_levels: ['low'] });
+		assertOk('listed levels without persistent stop the route immediately', !pIds().includes('gpt-6.3-astra-persistent') && pIds().includes('gpt-6.3-astra'));
+		assertOk('removal log attributes the persistent withdrawal', logs3.some(s => s.includes('gpt-6.3-astra-persistent (Persistent no longer advertised)')));
+		write3(full); read3(file3);
+		write3({ ...full, visibility: 'hide' }); t3 += 1_000;
+		assertOk('hidden rows stop persistent routes too', pIds().length === 0);
+	} finally { fs.rmSync(file3, { force: true }); fs.rmdirSync(dir3); }
 }
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

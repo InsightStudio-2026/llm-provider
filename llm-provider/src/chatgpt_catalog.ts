@@ -59,6 +59,18 @@ export interface ModelCacheEntry {
 	description?: string;
 	supported_reasoning_levels?: Array<string | { effort?: string; description?: string }>;
 	default_reasoning_level?: string;
+	/** Server-authored instruction blocks. Only the persistent-mode pair is
+	 * consumed (§2.9): the behavior instructions and the turn-budget template
+	 * the client injects when the operator selects the persistent route. */
+	model_messages?: {
+		persistent_instructions?: string;
+		persistent_turn_budget?: {
+			instructions?: string;
+			deadline_template?: string;
+			budget_seconds?: number;
+			refresh_interval_seconds?: number;
+		};
+	};
 	context_window?: number | { total?: number; max_input_tokens?: number };
 	/** The larger of the two window fields the cache ships, and the one that
 	 * is actually enforced: the live cache pairs context_window=272000 with
@@ -232,6 +244,12 @@ const OFFICIAL_EFFORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	max: "Maximum reasoning depth for the hardest problems",
 };
 
+/** Level names that are modes, not wire efforts: `ultra` is subagent
+ * parallelism (§2.6); `persistent` is the 24h time-budget mode whose wire
+ * effort is "disabled" (§2.9). Both must stay out of the effort enum —
+ * sending either verbatim as reasoning.effort is a 400. */
+const NON_EFFORT_LEVELS: ReadonlySet<string> = new Set(["ultra", "persistent"]);
+
 /** Extract effort names from either cache shape (string[] or [{effort}]). */
 function extractReasoningLevels(
 	levels: ModelCacheEntry["supported_reasoning_levels"],
@@ -242,11 +260,21 @@ function extractReasoningLevels(
 	const out: string[] = [];
 	for (const l of levels) {
 		const effort = typeof l === "string" ? l : (typeof l === "object" && l !== null && typeof l.effort === "string" ? l.effort : undefined);
-		if (typeof effort === "string" && effort !== "" && effort !== "ultra") {
-			out.push(effort); // ultra is not an effort (§2.6)
+		if (typeof effort === "string" && effort !== "" && !NON_EFFORT_LEVELS.has(effort)) {
+			out.push(effort);
 		}
 	}
 	return out;
+}
+
+/** Raw level names including the mode entries, for capability detection. */
+function rawLevelNames(
+	levels: ModelCacheEntry["supported_reasoning_levels"],
+): string[] {
+	if (!Array.isArray(levels)) {
+		return [];
+	}
+	return levels.map(l => typeof l === "string" ? l : (typeof l === "object" && l !== null && typeof l.effort === "string" ? l.effort : ""));
 }
 
 /** Extract per-effort hover descriptions from object-shaped cache levels
@@ -278,7 +306,7 @@ function fromCacheEntry(m: ModelCacheEntry): CatalogEntry | undefined {
 	}
 	const levels = extractReasoningLevels(m.supported_reasoning_levels);
 	const def =
-		typeof m.default_reasoning_level === "string" && m.default_reasoning_level !== "ultra"
+		typeof m.default_reasoning_level === "string" && !NON_EFFORT_LEVELS.has(m.default_reasoning_level)
 			? m.default_reasoning_level
 			: levels[0];
 	return {
@@ -298,6 +326,10 @@ function fromCacheEntry(m: ModelCacheEntry): CatalogEntry | undefined {
 		defaultReasoningLevel: def,
 		reasoningLevelDescriptions: extractReasoningLevelDescriptions(m.supported_reasoning_levels),
 		retirementAt: m.upgrade?.retirement_at,
+		persistentInstructions: typeof m.model_messages?.persistent_instructions === "string" && m.model_messages.persistent_instructions !== ""
+			? m.model_messages.persistent_instructions
+			: undefined,
+		persistentTurnBudget: m.model_messages?.persistent_turn_budget,
 	};
 }
 
@@ -306,6 +338,10 @@ export interface CatalogResult {
 	readonly stale: boolean;
 	readonly failure?: string;
 	readonly missingTierInfo?: ReadonlySet<string>;
+	/** Listed rows whose levels array is present but omits persistent.
+	 * Authoritative withdrawal signal for the persistent route (§2.9);
+	 * used to attribute removals in the catalog log. */
+	readonly missingPersistent?: ReadonlySet<string>;
 	/** Rows explicitly present but not listed (visibility hide/private). */
 	readonly withdrawn?: ReadonlySet<string>;
 	readonly retained?: boolean;
@@ -330,23 +366,38 @@ export function loadChatGptCatalog(cachePath: string): CatalogResult {
 		const models = Array.isArray(parsed.models) ? parsed.models : [];
 		const slugs = new Set(models.map(m => m.slug));
 		const missingTierInfo = new Set<string>();
+		const missingPersistent = new Set<string>();
 		const withdrawn = new Set<string>();
 		for (const m of models) { if (typeof m.slug === 'string' && typeof m.visibility === 'string' && m.visibility !== 'list') { withdrawn.add(m.slug); } }
 		const entries = models.flatMap(model => {
 			const entry = fromCacheEntry(model);
 			if (!entry) { return []; }
-			const id = `${entry.id}-fast`;
-			if (!slugs.has(id) && !Array.isArray(model.service_tiers) && !Array.isArray(model.additional_speed_tiers)) { missingTierInfo.add(entry.id); }
+			const out = [withSchema(entry)];
+			const fastId = `${entry.id}-fast`;
+			if (!slugs.has(fastId) && !Array.isArray(model.service_tiers) && !Array.isArray(model.additional_speed_tiers)) { missingTierInfo.add(entry.id); }
 			const supportsFast = Array.isArray(model.service_tiers)
 				? model.service_tiers.some(t => t?.id === "priority")
 				: Array.isArray(model.additional_speed_tiers) && model.additional_speed_tiers.includes("fast");
-			if (!supportsFast || slugs.has(id)) { return [withSchema(entry)]; }
-			// The picker selects the local variant; both variants send the original API slug.
-			return [withSchema(entry), withSchema({ ...entry, id, serviceTier: "priority",
-				displayName: `${entry.displayName} ⚡ Fast（更多额度）` })];
+			// The picker selects the local variant; every variant sends the original API slug.
+			if (supportsFast && !slugs.has(fastId)) {
+				out.push(withSchema({ ...entry, id: fastId, serviceTier: "priority",
+					displayName: `${entry.displayName} ⚡ Fast（更多额度）` }));
+			}
+			// Persistent (§2.9): a listed level plus server-authored instructions.
+			// The alias pins the mode, so it carries no effort picker schema.
+			const persistentId = `${entry.id}-persistent`;
+			if (Array.isArray(model.supported_reasoning_levels) && !rawLevelNames(model.supported_reasoning_levels).includes("persistent")) {
+				missingPersistent.add(entry.id);
+			}
+			if (entry.persistentInstructions && rawLevelNames(model.supported_reasoning_levels).includes("persistent") && !slugs.has(persistentId)) {
+				out.push({ ...entry, id: persistentId, persistent: true,
+					displayName: `${entry.displayName} ∞ Persistent（更多额度）`,
+					configurationSchema: {} });
+			}
+			return out;
 		});
 		if (entries.length > 0 || (models.length && models.every(m => typeof m.slug === 'string' && typeof m.visibility === 'string'))) {
-			return { entries, stale: false, missingTierInfo, withdrawn };
+			return { entries, stale: false, missingTierInfo, missingPersistent, withdrawn };
 		}
 	} catch (error) {
 		failure = error instanceof SyntaxError ? 'invalid JSON' : (error as NodeJS.ErrnoException)?.code ?? 'invalid catalog';
@@ -383,13 +434,16 @@ export function createCatalogReader(log: (message: string) => void, now = Date.n
 			if (!confirmed) { return false; }
 			// Codex heartbeat rewrites briefly drop whole model rows (observed
 			// live: families vanish for minutes, then return). A missing ROW is
-			// inconclusive for any previously confirmed route — standard or Fast.
-			// Explicit signals stay authoritative: a hidden row stops the model,
-			// and a listed row whose tier arrays omit priority stops Fast.
+			// inconclusive for any previously confirmed route — standard, Fast
+			// or persistent. Explicit signals stay authoritative: a hidden row
+			// stops the model, a listed row whose tier arrays omit priority
+			// stops Fast, and a listed row whose levels omit persistent stops
+			// the persistent route.
 			if (snapshot.withdrawn?.has(e.apiModel)) { return false; }
 			const inconclusive = snapshot.stale
 				|| !snapshot.entries.some(m => m.id === e.apiModel)
-				|| (e.serviceTier === 'priority' && snapshot.missingTierInfo?.has(e.apiModel));
+				|| (e.serviceTier === 'priority' && snapshot.missingTierInfo?.has(e.apiModel))
+				|| (e.persistent === true && !snapshot.entries.some(m => m.id === e.apiModel && m.persistentInstructions !== undefined));
 			if (!inconclusive) { return false; }
 			if (!deadlines.has(e.id)) { deadlines.set(e.id, t + grace); }
 			return t < deadlines.get(e.id)!;
@@ -402,6 +456,7 @@ export function createCatalogReader(log: (message: string) => void, now = Date.n
 		const lost = previous.filter(e => !active.has(e.id)).map(e => {
 			const cause = snapshot.withdrawn?.has(e.apiModel) ? 'model hidden' :
 				e.serviceTier && snapshot.entries.some(m => m.id === e.apiModel) && !snapshot.missingTierInfo?.has(e.apiModel) ? 'Fast no longer advertised' :
+				e.persistent && snapshot.missingPersistent?.has(e.apiModel) ? 'Persistent no longer advertised' :
 				'grace expired';
 			return `${e.id} (${cause})`;
 		});

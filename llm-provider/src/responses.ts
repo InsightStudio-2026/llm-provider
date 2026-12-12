@@ -404,6 +404,79 @@ export function applyChatGptRequestBodyHooks(
 	return body;
 }
 
+/** Host-runtime tools the catalog's persistent-mode instructions reference
+ * that a BYOK chat turn cannot serve: the model would emit calls nobody can
+ * answer, stalling the turn. §2.9 adaptation. */
+const PERSISTENCE_HOST_ONLY_TOOLS: readonly string[] = [
+	"update_up_next",
+	"send_message_to_user_async",
+	"request_user_input_async",
+	"sleep",
+];
+
+/**
+ * Build the client-side persistent-mode developer message (§2.9).
+ *
+ * The subscription channel has no server-side persistent switch: codex
+ * sends `reasoning.effort:"disabled"` and the CLIENT injects the catalog's
+ * `model_messages.persistent_instructions` inside `<persistent_mode>` tags
+ * plus the turn-budget block with a rendered deadline. Text comes from the
+ * catalog verbatim so official wording updates flow through without a
+ * release; only two local adaptations are made:
+ *   - a host note (BYOK turns end at the final answer; no sleep/goal tools),
+ *   - references to host-runtime tools the chat surface cannot serve are
+ *     annotated inline so the model does not call tools that do not exist.
+ *
+ * Returns undefined without server instructions — never invent wording.
+ * Pure so unit tests can pin the wire shape.
+ */
+export function buildPersistentDeveloperMessage(
+	variant: {
+		persistentInstructions?: string;
+		persistentTurnBudget?: {
+			instructions?: string;
+			deadline_template?: string;
+			budget_seconds?: number;
+		};
+	},
+	now: number,
+): string | undefined {
+	const instructions = variant.persistentInstructions;
+	if (!instructions) { return undefined; }
+	let text = instructions;
+	for (const tool of PERSISTENCE_HOST_ONLY_TOOLS) {
+		text = text.split(tool).join(`${tool} (unavailable in this client — do not call)`);
+	}
+	const sections = [
+		`<persistent_mode>\n${text}\n</persistent_mode>`,
+		"This client ends the turn when you deliver a final answer, and it provides no sleep, goal or background-monitoring tools. Keep working within this turn using the tools actually listed in the request; do not call tools that are not listed.",
+	];
+	const budget = variant.persistentTurnBudget;
+	if (budget?.instructions) { sections.push(budget.instructions); }
+	const seconds = typeof budget?.budget_seconds === "number" && budget.budget_seconds > 0 ? budget.budget_seconds : 86400;
+	const deadline = new Date(now + seconds * 1000).toISOString();
+	sections.push((budget?.deadline_template ?? "The task deadline is {{ deadline }}.").replace(/\{\{\s*deadline\s*\}\}/g, deadline));
+	return sections.join("\n\n");
+}
+
+/** Append the persistent-mode developer message to a Responses body's input
+ * (GPT `-persistent` routes only). The trailing position matches codex's
+ * world-state injection and keeps the replayed prefix append-only, so the
+ * prompt cache is not disturbed (§2.7). The deadline refreshes per request,
+ * mirroring the server's per-turn renewal — only the tail item changes. */
+export function applyPersistentMode(
+	body: Record<string, unknown>,
+	variant: Parameters<typeof buildPersistentDeveloperMessage>[0],
+	now: number = Date.now(),
+): Record<string, unknown> {
+	const text = buildPersistentDeveloperMessage(variant, now);
+	if (!text) { return body; }
+	const input = Array.isArray(body.input) ? body.input : [];
+	input.push({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
+	body.input = input;
+	return body;
+}
+
 // ---------------------------------------------------------------------------
 // Usage mapping
 // ---------------------------------------------------------------------------

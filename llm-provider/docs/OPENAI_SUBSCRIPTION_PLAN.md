@@ -302,6 +302,68 @@ picker 点击 → modelPickerConfiguration.ts:227 { [config.key]: value }
 `InsightMessage` / insight 服务目录均为 fork 新增 API，本方案
 零使用；fork 的 `telemetryService` 改动与 LM provider 无关。
 
+### 2.9 Persistent mode（持久模式，2026-12-11 官方发布，beta）
+
+**外部事实**（官方公告 introducing-gpt-6-3-astra + developers.openai.com
+persistent-reasoning 指南 + openai/codex 源码 + 本机 codex 0.175.0
+二进制/models_cache 实测，2026-12-12 三通道核对）：
+
+- 语义：**推理时间预算**，非状态持久化。单请求最长 24h 自主工作，
+  截止线每 12h 刷新；到期以 `incomplete_details.reason:
+  "reasoning_deadline_exceeded"` 结束。仅 GPT-6.3 Astra 支持。
+- **公开 API**（api.openai.com，key 计费）：
+  `reasoning.experimental.persistent.deadline:"24h"` + 宿主工具
+  `{"type":"clock"}` + **不得**同发 `reasoning.effort`；推荐
+  `background:true`；续期用 input 项 `configuration_update`。
+- **订阅通道**（我们走的 codex endpoint）形状不同：codex 发
+  `reasoning.effort:"disabled"`（源码 `resolve_reasoning_effort`：
+  `Persistent → Custom("disabled")`），`store:false` 不变；由
+  **客户端**注入 `<persistent_mode>` 开发者指令 + 截止线文本。
+- **目录契约**（本机 models_cache.json 实测）：支持模型的
+  `supported_reasoning_levels` 含 `{effort:"persistent"}`；
+  `model_messages.persistent_instructions`（行为指令全文）与
+  `model_messages.persistent_turn_budget`
+  （`{instructions, deadline_template:"The task deadline is
+  {{ deadline }}.", budget_seconds:86400,
+  refresh_interval_seconds:43200}`）。旧模型（6.1/6.0）只带指令
+  模板、levels 无 persistent——**level+instructions 同时在场才算
+  支持**。
+- 流侧可能出现时间簿记项：`reasoning_deadline` /
+  `current_time_reminder` / `clock_call` / `clock_call_output`。
+  clock 是**服务端宿主工具**，客户端不回结果。
+
+**本扩展适配**（1.5.92，Fast 同款目录驱动范式）：
+
+- 目录：`persistent` 与 `ultra` 一样**逐出 effort enum**
+  （原样上线是 400）；level+instructions 齐备且无 slug 碰撞时合成
+  `<slug>-persistent` 本地别名（apiModel 不变，无 effort 选择器，
+  显示 `∞ Persistent（更多额度）`）。grace 保留语义与 Fast 一致：
+  整行缺失/字段缺失为不可判定→保留 300s；列出但 levels 明确无
+  persistent→立即停。
+- 线上：别名请求 `reasoning:{effort:"disabled", summary:"auto"}`，
+  不发 service_tier；`applyPersistentMode`（responses.ts，纯函数）
+  把目录指令包 `<persistent_mode>` 标签 + turn_budget 指令 + 渲染
+  截止线（now+budget_seconds，ISO UTC）作为 **input 尾部追加的
+  developer message**。文本来自目录随官方更新；追加位保持前缀
+  append-only（§2.7 缓存友好）；截止线每请求刷新，模拟官方每轮
+  续期，仅尾项变化。
+- 本地裁剪（BYOK 回合无 codex 宿主工具）：指令中
+  `update_up_next`/`send_message_to_user_async`/
+  `request_user_input_async`/`sleep` 就地标注"本客户端不可用勿
+  调用"，并附宿主说明（回合终于 final answer；无睡眠/目标/后台
+  监控工具）。**长自主改进循环可用；跨回合"睡眠监控数天"场景不
+  承诺**——这是宿主回合生命周期边界，不是协议缺口。
+- 流：时间簿记项全部忽略（含终态恢复扫描），clock_call 绝不作为
+  宿主工具调用 surfaced；仅含时间项的回合仍判真空回复
+  （`responses.empty_output`），不伪造。
+- 成本：官方明示 token 消耗数倍、更快触达订阅额度——别名显示
+  「更多额度」警示，默认不选不生效。
+- 未证实边界：订阅后端是否接受公开 API 的
+  `reasoning.experimental.persistent`/`clock` 工具**未探测**——
+  本适配完全走 codex 已证实的 `disabled`+客户端注入路径，不发
+  未证实参数（§2.2 原则）。Agents API（api.openai.com/v1/agents/
+  sessions）为平台 key 托管 harness 产品，与订阅通道无关，不适配。
+
 ## 3. 现状盘点（内部事实）
 
 ### 3.1 复用判定表（共享层零改动清单）

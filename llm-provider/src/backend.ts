@@ -26,7 +26,7 @@ import * as vscode from "vscode";
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { conversationCacheKey, PrefixDiagnostics } from "./chatgpt_cache";
 import type { ModelBillingFacts } from "./model_description";
-import { applyChatGptRequestBodyHooks } from "./responses";
+import { applyChatGptRequestBodyHooks, applyPersistentMode } from "./responses";
 import type { RequestKind } from "./request_kind";
 import { shouldForceThinkingNone } from "./request_kind";
 import { MAX_TOOLS_PER_REQUEST } from "./tool_limit";
@@ -92,6 +92,21 @@ export interface CatalogEntry {
 	readonly retirementAt?: string;
 	/** Pre-built picker configuration schema (§2.8; carries group:'navigation'). */
 	readonly configurationSchema?: Record<string, unknown>;
+	// ---- Persistent mode (§2.9; GPT `-persistent` aliases only) ----
+	/** Pins the 24h time-budget mode: wire effort "disabled" + client-side
+	 * instruction injection. Never combined with serviceTier. */
+	readonly persistent?: boolean;
+	/** Server-authored persistent-mode behavior instructions (catalog
+	 * model_messages.persistent_instructions). Present on the base entry
+	 * whenever the catalog ships them, even for models without the level. */
+	readonly persistentInstructions?: string;
+	/** Server-authored turn-budget template (model_messages.persistent_turn_budget). */
+	readonly persistentTurnBudget?: {
+		readonly instructions?: string;
+		readonly deadline_template?: string;
+		readonly budget_seconds?: number;
+		readonly refresh_interval_seconds?: number;
+	};
 }
 
 /** Backend side-effect switches. `false` = provider skips. */
@@ -885,6 +900,12 @@ export function createChatGptDescriptor(
 			if (variant.serviceTier === "priority") {
 				body.service_tier = "priority";
 			}
+			// Persistent mode (§2.9): the subscription channel's wire effort is
+			// "disabled"; the time budget lives in the injected developer text.
+			if (variant.persistent) {
+				body.reasoning = { effort: "disabled" };
+				applyPersistentMode(body, variant);
+			}
 			return applyChatGptRequestBodyHooks(body, variant, {
 				requestSummaries: chatgptSurfaceThinking(),
 			});
@@ -894,6 +915,14 @@ export function createChatGptDescriptor(
 			variant: CatalogEntry,
 			request: EffortRequestContext,
 		): string | undefined {
+			// Persistent aliases pin the mode (§2.9). Return the model's normal
+			// default so local thinking telemetry stays honest; the transform
+			// overrides the WIRE effort to "disabled" for this route.
+			if (variant.persistent) {
+				const levels = variant.reasoningLevels;
+				const def = variant.defaultReasoningLevel;
+				return levels && def && levels.includes(def) ? def : levels?.[0];
+			}
 			const levels = variant.reasoningLevels;
 			if (!levels || levels.length === 0) {
 				return undefined;
