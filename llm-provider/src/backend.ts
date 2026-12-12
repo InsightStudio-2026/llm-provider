@@ -155,7 +155,15 @@ export interface BackendDescriptor {
 	readonly reasoningCacheStateKey?: string;
 	/** Optional CC dialect normalization (usage/error envelopes). */
 	normalizeChatChunk?(chunk: Record<string, unknown>): Record<string, unknown>;
-	normalizeToolArguments?(name: string, args: Record<string, unknown>): Record<string, unknown>;
+	/** Normalize streamed tool arguments. `hostTools` carries the request's
+	 * advertised tool names and `conversationId` the host session id, so
+	 * normalization can be capability- and history-aware (GPT skill repair). */
+	normalizeToolArguments?(name: string, args: Record<string, unknown>, hostTools?: readonly string[], conversationId?: string): Record<string, unknown>;
+	/** Per-request history signal: lets the backend track repeated tool
+	 * failures across the host's agent loop (GPT skill sentinel repair).
+	 * Receives the reconciled OpenAI-shaped history (tool results carry
+	 * `tool_call_id`, matched against assistant `tool_calls` for the name). */
+	noteRequestHistory?(messages: readonly Record<string, unknown>[], conversationId?: unknown): void;
 
 	// ---- Catalog ----
 	listModels(): Promise<readonly CatalogEntry[]>;
@@ -769,6 +777,17 @@ export function createChatGptDescriptor(
 	const readCatalog = createCatalogReader(opts.log);
 	const catalog = () => readCatalog(chatgptModelsCachePath());
 
+	/** Per-conversation `skill` failure streak. Feeds the placeholder-
+	 * sentinel repair below: observed live, gpt-6.3-astra answered a review
+	 * request by calling an invented `review-inapplicable-placeholder-review`
+	 * skill, then looped 130+ turns mutating sentinel values against the
+	 * harness's XOR selector validation (~150K input tokens per retry). */
+	const skillFailureStreak = new Map<string, number>();
+	const SKILL_SENTINELS: ReadonlySet<string> = new Set([
+		"invalid", "unused", "none", "null", "n/a", "na", "nil",
+		"x", "y", "a", "b", "placeholder", "dummy", "test", "undefined",
+	]);
+
 	/** Picker-refresh signal: poll the CONSUMED CATALOGUE and fire only when
 	 * the entries we actually render change. The codex client rewrites
 	 * models_cache.json on its own heartbeat (~30s); 1.5.29 compared raw
@@ -798,7 +817,7 @@ export function createChatGptDescriptor(
 
 	return {
 		vendor: "insight-codex",
-		normalizeToolArguments(name, args) {
+		normalizeToolArguments(name, args, hostTools, conversationId) {
 			if (name !== "skill") { return args; }
 			const { skill, server, uri, ...rest } = args;
 			const nonBlank = (value: unknown) => typeof value === "string" && value.trim().length > 0;
@@ -810,7 +829,50 @@ export function createChatGptDescriptor(
 			if (skill === "" && nonBlank(server) && nonBlank(uri)) {
 				return { ...rest, server, uri };
 			}
+			// Sentinel-placeholder repair (fail-closed): after repeated skill
+			// failures in one conversation, a nonblank skill selector paired
+			// with OBVIOUS sentinel values for the other selector
+			// ("invalid"/"unused"/"none"/"null"/"n/a"/"x"/"y"/…) is a
+			// degenerate retry, not a real MCP conflict. Strip the sentinels so
+			// the harness resolves the skill selector and its not-found error
+			// lists the real skills — breaking the loop honestly. Real
+			// conflicts (plausible server names) pass through untouched, and
+			// without the skill tool advertised nothing is stripped.
+			if (typeof skill === "string" && typeof server === "string" && typeof uri === "string" &&
+				nonBlank(skill) && nonBlank(server) && nonBlank(uri) && hostTools?.includes("skill")) {
+				const streak = skillFailureStreak.get(conversationId ?? "") ?? 0;
+				const isSentinel = (v: string) => SKILL_SENTINELS.has(v.trim().toLowerCase()) || /^x+$/i.test(v.trim());
+				if (streak >= 2 && isSentinel(server) && isSentinel(uri)) {
+					opts.log(`[skill] stripped sentinel selector placeholders after ${streak} consecutive failures (server=${JSON.stringify(server)}, uri=${JSON.stringify(uri)})`);
+					return { ...rest, skill };
+				}
+			}
 			return args;
+		},
+		noteRequestHistory(messages, conversationId) {
+			// Count the TRAILING run of failed skill results in the replayed
+			// history: any successful skill result (or none at all) resets the
+			// streak, so the sentinel repair only arms inside a live loop.
+			const key = typeof conversationId === "string" ? conversationId : "";
+			const callNames = new Map<string, string>();
+			for (const m of messages) {
+				if (m.role !== "assistant" || !Array.isArray(m.tool_calls)) { continue; }
+				for (const tc of m.tool_calls as { id?: string; function?: { name?: string } }[]) {
+					if (tc?.id && tc.function?.name) { callNames.set(tc.id, tc.function.name); }
+				}
+			}
+			let streak = 0;
+			for (let i = messages.length - 1; i >= 0; i--) {
+				const m = messages[i];
+				if (m.role !== "tool") { continue; }
+				if (callNames.get(String(m.tool_call_id)) !== "skill") { continue; }
+				const text = typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
+				if (/Failed to load skill:|not found\. Available skills:|^Skill not found:/.test(text)) { streak++; }
+				else { break; }
+			}
+			if (streak > 0) { skillFailureStreak.set(key, streak); }
+			else { skillFailureStreak.delete(key); }
+			if (skillFailureStreak.size > 32) { skillFailureStreak.delete(skillFailureStreak.keys().next().value!); }
 		},
 		secretStorageKey: null,
 		dispose: () => { clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },

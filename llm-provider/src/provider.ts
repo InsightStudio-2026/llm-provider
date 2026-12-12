@@ -232,6 +232,11 @@ class StreamContext {
 	 * VS Code's tool registry dispatches on the names it registered.
 	 */
 	wireNameToHost = new Map<string, string>();
+	/** Host tool names advertised with THIS request (capability-aware
+	 * argument normalization). */
+	hostToolNames: readonly string[] = [];
+	/** Host conversation id for THIS request, when the bridge supplies one. */
+	conversationId: string | undefined;
 	/** Whether we've already shown the "💭 Thinking..." text fallback this turn. */
 	hasShownThinkingHint = false;
 }
@@ -1475,6 +1480,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
             // BEFORE the reasoning fingerprint so the (deterministic) renames
             // stay stable across requests.
             const openaiMessages = reconcileToolPairs(convertMessages(messages));
+            this.backend.noteRequestHistory?.(openaiMessages as unknown as readonly Record<string, unknown>[], options.modelOptions?._conversationId);
             this.log("request.history", {
                 modelId: model.id,
                 count: openaiMessages.length,
@@ -1581,6 +1587,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
             // astronomically-rare wire-name collision, mirroring the
             // advertise-side skip in convertTools).
             ctx.wireNameToHost = buildWireNameMap((options.tools ?? []).map((t) => t?.name));
+            ctx.hostToolNames = (options.tools ?? []).map((t) => t?.name).filter((n): n is string => typeof n === "string");
+            ctx.conversationId = typeof options.modelOptions?._conversationId === "string" ? options.modelOptions._conversationId : undefined;
 
             // The cap counts the ADVERTISED set, not options.tools — since
             // the issue #20 wire-aliasing fix, tool assembly may skip
@@ -2309,7 +2317,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				this.emitReasoningChunk(ctx, ctx.reasoning.endsWith("\n") ? "\n" : "\n\n", progress);
 			}
 			ctx.activeThinkingId = undefined;
-			const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value) ?? parsedArgs.value;
+			const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value, ctx.hostToolNames, ctx.conversationId) ?? parsedArgs.value;
 			progress.report(new vscode.LanguageModelToolCallPart(callId, hostName, args));
 			emittedCalls.add(callId);
 			argBuffers.delete(callId);

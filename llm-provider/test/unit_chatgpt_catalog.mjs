@@ -461,25 +461,43 @@ console.log("Case 4: default paths honour CODEX_HOME");
 	const read3 = createCatalogReader(s => logs3.push(s), () => t3);
 	const pIds = () => read3(file3).entries.map(e => e.id);
 	const full = { slug: 'gpt-6.3-astra', visibility: 'list', supported_reasoning_levels: ['low', 'persistent'], model_messages: { persistent_instructions: 'fixture instructions' } };
-	const write3 = row => fs.writeFileSync(file3, JSON.stringify({ models: [row] }));
+	// Unique payload AND mtime per write: NTFS delays directory-entry mtime
+	// updates for rapid rewrites, so same-size same-tick writes can share the
+	// reader's change stamp (a test-harness artifact, not a live concern —
+	// the codex heartbeat rewrites minutes apart with different sizes).
+	let writeSeq = 0;
+	const write3 = row => {
+		fs.writeFileSync(file3, JSON.stringify({ models: [row], seq: ++writeSeq }));
+		const stamp = new Date(Date.now() + writeSeq * 1000);
+		fs.utimesSync(file3, stamp, stamp);
+	};
 	try {
 		write3(full);
 		assertOk('persistent route available from level+instructions', pIds().includes('gpt-6.3-astra-persistent'));
-		fs.unlinkSync(file3); t3 += 30_000;
-		assertOk('missing file retains the persistent route', pIds().includes('gpt-6.3-astra-persistent') && read3(file3).retained);
+		// Drop the whole ROW: inconclusive for every route, and the snapshot
+		// stays valid (no stale recheck window), so lease semantics are
+		// observable in isolation. Missing levels alone are an explicit
+		// withdrawal — covered after recovery below.
+		write3({ slug: 'gpt-other', visibility: 'list' });
 		const leaseStart = t3;
-		write3({ ...full, supported_reasoning_levels: undefined, model_messages: undefined }); t3 += 30_000;
-		assertOk('missing levels/instructions are inconclusive and retain', pIds().includes('gpt-6.3-astra-persistent'));
+		assertOk('missing row retains the persistent route', pIds().includes('gpt-6.3-astra-persistent') && read3(file3).retained);
+		t3 += 30_000;
+		fs.unlinkSync(file3);
+		assertOk('missing file also retains the persistent route', pIds().includes('gpt-6.3-astra-persistent'));
+		t3 += 30_000;
+		write3({ slug: 'gpt-other', visibility: 'list' });
+		assertOk('repeated gaps do not renew the persistent lease', pIds().includes('gpt-6.3-astra-persistent'));
 		t3 = leaseStart + 300_001;
 		assertOk('persistent lease expires without renewal', !pIds().includes('gpt-6.3-astra-persistent'));
-		write3(full);
+		write3(full); t3 += 1_000;
 		assertOk('recovery restores the persistent route', pIds().includes('gpt-6.3-astra-persistent'));
-		write3({ ...full, supported_reasoning_levels: ['low'] });
+		write3({ ...full, supported_reasoning_levels: ['low'] }); t3 += 1_000;
 		assertOk('listed levels without persistent stop the route immediately', !pIds().includes('gpt-6.3-astra-persistent') && pIds().includes('gpt-6.3-astra'));
 		assertOk('removal log attributes the persistent withdrawal', logs3.some(s => s.includes('gpt-6.3-astra-persistent (Persistent no longer advertised)')));
-		write3(full); read3(file3);
+		write3(full); t3 += 1_000;
+		assertOk('recovery after withdrawal restores the route', pIds().includes('gpt-6.3-astra-persistent'));
 		write3({ ...full, visibility: 'hide' }); t3 += 1_000;
-		assertOk('hidden rows stop persistent routes too', pIds().length === 0);
+		assertOk('hidden rows stop persistent routes too', !pIds().some(id => id.startsWith('gpt-6.3-astra')));
 	} finally { fs.rmSync(file3, { force: true }); fs.rmdirSync(dir3); }
 }
 

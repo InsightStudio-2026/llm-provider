@@ -157,7 +157,7 @@ async function check(label, fn) {
 		failed++;
 	}
 }
-async function request(backend, variant, kind, options) {
+async function request(backend, variant, kind, options, extraMessages) {
 	sent = [];
 	const logs = [];
 	let resolutions = 0;
@@ -175,6 +175,7 @@ async function request(backend, variant, kind, options) {
 		{ role: 0, content: [new vscode.LanguageModelTextPart(prompts[kind])] },
 		{ role: 2, content: [new vscode.LanguageModelTextPart("Previous answer")] },
 		{ role: 1, content: [new vscode.LanguageModelTextPart("Continue")] },
+		...(extraMessages ?? []),
 	];
 	const parts = [];
 	try {
@@ -464,6 +465,56 @@ await check("GPT summary headings glued inside one segment are split into paragr
 			"**Considering recommendation goals**\n\n**Clarifying slice examples**\n\n**Reviewing repository state**\n\n**Checking workspace status**",
 		);
 	} finally { streamMode = "normal"; }
+});
+// Skill sentinel repair: a degenerate retry loop (invented skill name +
+// sentinel server/uri values) is stripped only after ≥2 consecutive skill
+// failures in the same conversation, only when the skill tool is advertised,
+// and never for plausible real MCP selectors.
+vscode.LanguageModelToolResultPart = class { constructor(callId, content) { this.callId = callId; this.content = content; } };
+const skillFailureHistory = (n, { lastSuccess = false } = {}) => {
+	const out = [];
+	for (let i = 0; i < n; i++) {
+		out.push({ role: 2, content: [new vscode.LanguageModelToolCallPart(`sk-${i}`, "skill", { skill: "review-inapplicable-placeholder-review", server: "invalid", uri: "unused" })] });
+		const failed = !(lastSuccess && i === n - 1);
+		out.push({ role: 1, content: [new vscode.LanguageModelToolResultPart(`sk-${i}`, [new vscode.LanguageModelTextPart(failed
+			? 'Failed to load skill: Provide either "skill" or both "server" and "uri", never both selectors'
+			: "Skill loaded: fixture content")])] });
+	}
+	return out;
+};
+const sentinelCallEvents = args => [
+	{ type: "response.output_item.done", item: { type: "function_call", name: "skill", call_id: "sentinel-1", arguments: JSON.stringify(args) } },
+	{ type: "response.completed", response: {} },
+];
+const skillTools = [{ name: "skill", description: "Load a skill", inputSchema: { type: "object", properties: {} } }];
+await check("skill sentinel repair: arms after consecutive failures, strips only sentinels", async () => {
+	const conversationId = "fixture-sentinel-session";
+	const sentinelArgs = { skill: "review-inapplicable-placeholder-review", server: "invalid", uri: "unused" };
+	try {
+		// Below the streak threshold the conflict passes through untouched.
+		fixtureEvents = sentinelCallEvents(sentinelArgs);
+		const cold = await request(gpt, astra, "main-agent", { modelOptions: { _conversationId: conversationId }, tools: skillTools }, skillFailureHistory(1));
+		assert.deepEqual(cold.parts.find(p => p instanceof vscode.LanguageModelToolCallPart).input, sentinelArgs);
+		// Two consecutive failures arm the repair.
+		const backendLogs = [];
+		const loggedGpt = createChatGptDescriptor({ log: s => backendLogs.push(s) });
+		try {
+			const armed = await request(loggedGpt, astra, "main-agent", { modelOptions: { _conversationId: conversationId }, tools: skillTools }, skillFailureHistory(2));
+			assert.deepEqual(armed.parts.find(p => p instanceof vscode.LanguageModelToolCallPart).input, { skill: sentinelArgs.skill });
+			assert.ok(backendLogs.some(s => s.includes("stripped sentinel selector placeholders")));
+		} finally { loggedGpt.dispose?.(); }
+		// Real-looking MCP selectors are never stripped, even armed.
+		fixtureEvents = sentinelCallEvents({ skill: "fixture-skill", server: "real-mcp-server", uri: "mcp://server/skill" });
+		const real = await request(gpt, astra, "main-agent", { modelOptions: { _conversationId: conversationId }, tools: skillTools }, skillFailureHistory(3));
+		assert.deepEqual(real.parts.find(p => p instanceof vscode.LanguageModelToolCallPart).input, { skill: "fixture-skill", server: "real-mcp-server", uri: "mcp://server/skill" });
+		// A successful skill result resets the streak.
+		fixtureEvents = sentinelCallEvents(sentinelArgs);
+		const reset = await request(gpt, astra, "main-agent", { modelOptions: { _conversationId: conversationId }, tools: skillTools }, skillFailureHistory(3, { lastSuccess: true }));
+		assert.deepEqual(reset.parts.find(p => p instanceof vscode.LanguageModelToolCallPart).input, sentinelArgs);
+		// Without the skill tool advertised nothing is stripped.
+		const noTool = await request(gpt, astra, "main-agent", { modelOptions: { _conversationId: conversationId } }, skillFailureHistory(3));
+		assert.deepEqual(noTool.parts.find(p => p instanceof vscode.LanguageModelToolCallPart).input, sentinelArgs);
+	} finally { fixtureEvents = undefined; }
 });
 // Persistent mode (§2.9): wire effort "disabled", client-injected catalog
 // instructions + rendered deadline, and tolerance for time bookkeeping items.
