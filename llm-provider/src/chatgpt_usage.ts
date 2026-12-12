@@ -94,6 +94,17 @@ export function parseChatGptUsage(body: unknown, nowMs = Date.now()): ChatGptUsa
 	};
 }
 
+// Primary and secondary describe slots, not periods. A weekly-only plan uses the primary slot.
+function windowLabels(seconds: number | undefined, fallback: string) {
+	if (seconds === 604800) { return { compact: '周', title: '周度窗口限额' }; }
+	if (seconds && Number.isSafeInteger(seconds) && seconds > 0) {
+		if (seconds % 3600 === 0) { return { compact: `${seconds / 3600}h`, title: `${seconds / 3600} 小时窗口限额` }; }
+		if (seconds % 60 === 0) { return { compact: `${seconds / 60}m`, title: `${seconds / 60} 分钟窗口限额` }; }
+		return { compact: `${seconds}s`, title: `${seconds} 秒窗口限额` };
+	}
+	return { compact: fallback, title: `${fallback}限额` };
+}
+
 function tokenCount(value: number): number {
 	return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
@@ -216,10 +227,10 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		if (this.summary?.primaryWindow || this.summary?.secondaryWindow) {
 			const parts: string[] = [];
 			if (this.summary.primaryWindow) {
-				parts.push(`5h ${this.summary.primaryWindow.remainingPercent}%`);
+				parts.push(`${windowLabels(this.summary.primaryWindow.windowSeconds, '主窗口').compact} ${this.summary.primaryWindow.remainingPercent}%`);
 			}
 			if (this.summary.secondaryWindow) {
-				parts.push(`周 ${this.summary.secondaryWindow.remainingPercent}%`);
+				parts.push(`${windowLabels(this.summary.secondaryWindow.windowSeconds, '次窗口').compact} ${this.summary.secondaryWindow.remainingPercent}%`);
 			}
 			this.item.text = `$(hubot) GPT ${parts.join(" · ")}`;
 			const lowest = Math.min(
@@ -252,16 +263,17 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		if (this.summary?.planType) {
 			md.appendMarkdown(`**订阅层级**：\`${this.summary.planType.toUpperCase()}\`\n\n`);
 		}
-		const appendWindow = (label: string, win: ChatGptRateLimitWindow | undefined) => {
+		const appendWindow = (fallback: string, win: ChatGptRateLimitWindow | undefined) => {
 			if (!win) {
 				return;
 			}
+			const label = windowLabels(win.windowSeconds, fallback).title;
 			const reset = formatResetCountdown(win.resetAtMs) ?? "";
 			md.appendMarkdown(`**${label}** &nbsp; 剩余 **${win.remainingPercent}%**（已用 ${win.usedPercent}%）${reset ? ` · _${reset}_` : ""}\n\n`);
 			md.appendMarkdown(`![](${buildQuotaBarSvgDataUri(win.remainingPercent)})\n\n`);
 		};
-		appendWindow("5 小时窗口限额", this.summary?.primaryWindow);
-		appendWindow("周度窗口限额", this.summary?.secondaryWindow);
+		appendWindow("主窗口", this.summary?.primaryWindow);
+		appendWindow("次窗口", this.summary?.secondaryWindow);
 		if (this.summary?.credits && (this.summary.credits.balance !== undefined || this.summary.credits.unlimited)) {
 			const creditText = this.summary.credits.unlimited ? "无限" : String(this.summary.credits.balance ?? "0");
 			md.appendMarkdown(`**Credits 余额**：${creditText}\n\n`);
@@ -290,7 +302,7 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 			md.appendMarkdown(
 				this.lastError
 					? `_额度查询暂不可用（${this.lastError}），点击右上角「刷新」可重试。_\n\n`
-					: `_点击右上角「刷新」拉取实时 5h / 周度窗口额度。_\n\n`,
+					: `_点击右上角「刷新」拉取实时订阅额度。_\n\n`,
 			);
 		} else if (this.summary?.fetchedAt) {
 			const time = new Date(this.summary.fetchedAt).toTimeString().slice(0, 8);

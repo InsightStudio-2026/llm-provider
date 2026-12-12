@@ -2393,6 +2393,31 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 		expect(gpt.credits?.balance).toBe('25.00');
 	});
 
+	it.each([
+		[604800, undefined, '周 82%', ['周度窗口限额'], '5 小时'],
+		[18000, 604800, '5h 82% · 周 58%', ['5 小时窗口限额', '周度窗口限额'], '主窗口'],
+		[604800, 18000, '周 82% · 5h 58%', ['周度窗口限额', '5 小时窗口限额'], '主窗口'],
+		[undefined, undefined, '主窗口 82%', ['主窗口限额'], '5 小时'],
+	] as const)('labels GPT quotas by duration, not slot: %s / %s', async (primary, secondary, status, labels, absent) => {
+		const auth = { token: 'mock-token', accountId: 'mock-account', refreshToken: undefined, exp: undefined };
+		vi.spyOn(ChatGptAuthManager.prototype, 'tryRead').mockReturnValue(auth);
+		vi.spyOn(ChatGptAuthManager.prototype, 'ensureFreshAsync').mockResolvedValue(auth);
+		const tracker = new ChatGptStatusTracker();
+		try {
+			globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ rate_limit: {
+				primary_window: { used_percent: 18, limit_window_seconds: primary, reset_after_seconds: 18000 },
+				secondary_window: secondary ? { used_percent: 42, limit_window_seconds: secondary } : null,
+			} }));
+			await tracker.refresh();
+			const item = __getLastStatusBarItem();
+			expect(item?.text).toBe(`$(hubot) GPT ${status}`);
+			const tooltip = (item?.tooltip as vscode.MarkdownString).value;
+			expect(tooltip).toContain(`**${labels[0]}** &nbsp; 剩余 **82%**`);
+			if (labels[1]) { expect(tooltip).toContain(`**${labels[1]}** &nbsp; 剩余 **58%**`); }
+			expect(tooltip).not.toContain(`**${absent}`);
+		} finally { tracker.dispose(); }
+	});
+
 	it('treats 1% ChatGPT quota use as near-full allowance and preserves a real 0% remaining', async () => {
 		const auth = { token: 'mock-token', accountId: 'mock-account', refreshToken: undefined, exp: undefined };
 		vi.spyOn(ChatGptAuthManager.prototype, 'tryRead').mockReturnValue(auth);
@@ -2400,8 +2425,8 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 		const tracker = new ChatGptStatusTracker();
 		try {
 			const fetchMock = vi.fn()
-				.mockResolvedValueOnce(Response.json({ rate_limit: { primary_window: { used_percent: 1 } } }))
-				.mockResolvedValueOnce(Response.json({ rate_limit: { primary_window: { used_percent: 100 } } }));
+				.mockResolvedValueOnce(Response.json({ rate_limit: { primary_window: { used_percent: 1, limit_window_seconds: 18000 } } }))
+				.mockResolvedValueOnce(Response.json({ rate_limit: { primary_window: { used_percent: 100, limit_window_seconds: 18000 } } }));
 			globalThis.fetch = fetchMock;
 			await tracker.refresh();
 			expect(__getLastStatusBarItem()?.text).toBe('$(hubot) GPT 5h 99%');

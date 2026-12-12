@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.96] - 2026-12-12
+
+- The GPT status bar and tooltip now use the reported quota duration. Weekly-only plans no longer appear as five-hour limits. Missing durations use neutral primary/secondary labels rather than guessing from the reset countdown.
+
 ## [1.5.95] - 2026-12-12
 
 - The GPT tab shares rolling 30-minute usage between windows in the same local VS Code profile and subscription account. It shows overall, latest and tool-continuation cache rates. Missing account IDs or unavailable storage fall back to host-local statistics. Only counts, timing, a continuation flag and request phases are shared locally.
