@@ -30,6 +30,7 @@ import { GptRoutes } from './chatgpt_routes';
 import type { Transfer, TransportMode } from './chatgpt_continuation';
 import { CODEX_RESPONSES, GptNetwork } from './chatgpt_http';
 import type { Activity } from './chatgpt_window';
+import type { SpeedSample } from './chatgpt_metrics';
 import type { ModelBillingFacts } from "./model_description";
 import { applyChatGptRequestBodyHooks, applyPersistentMode } from "./responses";
 import type { RequestKind } from "./request_kind";
@@ -89,6 +90,8 @@ export interface CatalogEntry {
 	// ---- GPT extensions (unused by DeepSeek) ----
 	/** Per-model effort enum (models_cache supported_reasoning_levels). */
 	readonly reasoningLevels?: readonly string[];
+	/** Picker-only Ultra maps to this catalog-selected wire effort. */
+	readonly ultraEffort?: string;
 	readonly defaultReasoningLevel?: string;
 	/** Per-effort hover descriptions (official codex cache wording);
 	 * undefined when the cache carries none. */
@@ -154,6 +157,7 @@ export interface BackendDescriptor {
 	createChatNormalizer?(): { normalize(chunk: Record<string, unknown>): Record<string, unknown>; finish(): Record<string, unknown> };
 	recordEstimatedUsage?(variant: CatalogEntry, auth: AuthMaterial, inputTokens: number, outputText: string, reasoning: string): void;
 	recordUsage?(variant: CatalogEntry, auth: AuthMaterial, usage: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }, toolContinuation?: boolean, transfer?: Transfer): void;
+	recordSpeed?(account: string, sample: SpeedSample): void;
 	readonly routes?: GptRoutes;
 	readonly transport?: TransportMode;
 	readonly prewarm?: boolean;
@@ -234,6 +238,7 @@ export interface BackendDescriptor {
 		body: Record<string, unknown>,
 		variant: CatalogEntry,
 		conversationId?: unknown,
+		ultra?: boolean,
 	): Record<string, unknown>;
 
 	// ---- Reasoning effort ----
@@ -780,6 +785,7 @@ export interface CreateChatGptDescriptorOptions {
 		completion_tokens?: number;
 		prompt_cache_hit_tokens?: number;
 	}, account: string, tool: boolean, transfer?: Transfer) => void;
+	readonly onSpeed?: (account: string, sample: SpeedSample) => void;
 	readonly onActivity?: (account: string, activity: Activity, cancel: () => void) => (() => void) | undefined;
 }
 
@@ -1016,7 +1022,18 @@ export function createChatGptDescriptor(
 			body: Record<string, unknown>,
 			variant: CatalogEntry,
 			conversationId?: unknown,
+			ultra = false,
 		): Record<string, unknown> {
+			if (ultra && variant.ultraEffort && !variant.persistent && Array.isArray(body.tools) &&
+				body.tools.some(t => t?.type === 'function' && t.name === 'task')) {
+				const hint = [
+					'Ultra: Only as the primary agent, proactively use the task tool for independent work that benefits from parallel execution.',
+					'Respect all host policies and user constraints, including restrictions on delegation, models, permissions and data sharing.',
+					'Do not delegate simple or sequential tasks, overlap edits, or delegate recursively. Give each worker a bounded scope.',
+					'Continue independent work while agents run, then verify and integrate their results before answering.',
+				].join(' ');
+				body.instructions = body.instructions ? body.instructions + '\n\n' + hint : hint;
+			}
 			const key = conversationCacheKey(conversationId);
 			const config = chatgptConfig();
 			if (key && config.get<boolean>('usePromptCacheKey', true)) { body.prompt_cache_key = key; }
@@ -1057,10 +1074,7 @@ export function createChatGptDescriptor(
 				const def = variant.defaultReasoningLevel;
 				return levels && def && levels.includes(def) ? def : levels?.[0];
 			}
-			const levels = variant.reasoningLevels;
-			if (!levels || levels.length === 0) {
-				return undefined;
-			}
+			const levels = variant.reasoningLevels ?? [];
 			// A protocol-level value is not necessarily supported by this
 			// model. Without explicit none support, helpers retain the same
 			// effort priority as main turns instead of silently downgrading.
@@ -1074,6 +1088,7 @@ export function createChatGptDescriptor(
 			]) {
 				// "off" is a picker alias, never an independent capability.
 				const effort = raw === "off" ? "none" : raw;
+				if (effort === 'ultra' && variant.ultraEffort) { return 'ultra'; }
 				if (typeof effort === "string" && levels.includes(effort)) {
 					return effort;
 				}
@@ -1156,6 +1171,7 @@ export function createChatGptDescriptor(
 			}
 		},
 
+		recordSpeed: opts.onSpeed,
 		gptNetwork: network, routes,
 		get transport(): TransportMode {
 			const mode = chatgptConfig().get<string>('transport', 'shadow');

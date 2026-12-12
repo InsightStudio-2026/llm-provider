@@ -259,6 +259,48 @@ await check("Fast and Standard turns preserve model and effort without sharing a
 	assert.equal(quick.reasoning.effort, "high");
 	assert.deepEqual(standard.reasoning, quick.reasoning);
 });
+await check('Ultra is a picker mode, not a wire effort; proactive delegation requires a main task with host support', async () => {
+	const model = { ...astra, id: `${astra.id}-fast`, serviceTier: 'priority', reasoningLevels: ['high', 'xhigh', 'max'], ultraEffort: 'xhigh' };
+	const tools = [{ name: 'task', description: 'Delegate work', inputSchema: { type: 'object' } }];
+	const options = { tools, modelConfiguration: { reasoningEffort: 'ultra' } };
+	const main = (await request(gpt, model, 'main-agent', options)).body;
+	assert.equal(main.reasoning.effort, 'xhigh');
+	assert.equal(main.service_tier, 'priority');
+	assert.ok(main.instructions.startsWith(prompts['main-agent']));
+	assert.match(main.instructions, /Ultra:.*task tool/);
+	for (const [kind, opts] of [['chat-title', options], ['conversation-summarizer', options],
+		['main-agent', { ...options, tools: [] }], ['main-agent', { ...options, modelOptions: { isSubagent: true } }]]) {
+		const { body } = await request(gpt, model, kind, opts);
+		assert.equal(body.instructions, prompts[kind]);
+		assert.notEqual(body.reasoning.effort, 'ultra');
+	}
+	const override = (await request(gpt, model, 'main-agent', { ...options, modelOptions: { reasoningEffort: 'max' } })).body;
+	assert.equal(override.reasoning.effort, 'max');
+	assert.equal(override.instructions, prompts['main-agent']);
+	assert.equal((await request(gpt, astra, 'main-agent', options)).body.reasoning.effort, 'medium');
+});
+await check('Only terminal service_tier confirms speed, independently of token usage or a Fast request', async () => {
+	const samples = [];
+	const b = createChatGptDescriptor({ log() {}, onSpeed: (_account, sample) => samples.push(sample) });
+	const fast = { ...astra, id: `${astra.id}-fast`, serviceTier: 'priority' };
+	try {
+		for (const [tier, expected] of [['priority', 'Fast'], ['fast', 'Fast'], ['default', 'Standard'], ['auto', 'unknown'], [undefined, 'unknown']]) {
+			fixtureEvents = [
+				{ type: 'response.created', response: { service_tier: 'priority' } },
+				{ type: 'response.reasoning_summary_text.delta', delta: 'progress' },
+				{ type: 'response.output_text.delta', delta: 'ok' },
+				{ type: tier === 'default' ? 'response.incomplete' : 'response.completed', response: { service_tier: tier } },
+			];
+			await request(b, fast, 'main-agent', {});
+			assert.equal(samples.at(-1).reported, expected);
+			assert.equal(samples.at(-1).requested, 'Fast');
+			assert.equal(samples.at(-1).kinds, 3);
+			assert.equal(samples.at(-1).output, undefined);
+		}
+		await request(b, astra, 'chat-title', {});
+		assert.equal(samples.length, 5);
+	} finally { fixtureEvents = undefined; b.dispose(); }
+});
 await check("GPT routing key is stable across turns, isolated across conversations and optional", async () => {
 	const wire = async id => (await request(gpt, astra, 'main-agent', { modelOptions: { _conversationId: id } })).body;
 	const a = await wire('fixture-session-a');
@@ -780,11 +822,13 @@ await check('WS prewarm, one generation, tool-only delta, explicit lost anchor �
 });
 await check('WS Fast continues from done items when the terminal snapshot omits output; delivers text and usage once', async () => {
 	const stats = [];
-	const b = createChatGptDescriptor({ log() {}, onUsage: (u, _a, _t, transfer) => stats.push([u.prompt_tokens, transfer.route]) });
+	const receipts = [];
+	const b = createChatGptDescriptor({ log() {}, onSpeed: (_, s) => receipts.push([s.transport, s.reported]),
+		onUsage: (u, _a, _t, transfer) => stats.push([u.prompt_tokens, transfer.route]) });
 	const mock = mockRoutes(b, (frame, emit) => {
 		if (!frame.previous_response_id) emit({ type: 'response.output_item.done', item: call });
 		else emit({ type: 'response.output_text.delta', delta: 'complete' });
-		emit({ type: 'response.completed', response: { id: frame.previous_response_id ? 'resp_second' : 'resp_first', usage: { input_tokens: 42 } } });
+		emit({ type: 'response.completed', response: { id: frame.previous_response_id ? 'resp_second' : 'resp_first', service_tier: 'priority', usage: { input_tokens: 42 } } });
 	});
 	const backend = { ...b, routes: mock.routes, transport: 'websocket', prewarm: false };
 	const fast = { ...astra, id: astra.id + '-fast', serviceTier: 'priority' };
@@ -797,6 +841,7 @@ await check('WS Fast continues from done items when the terminal snapshot omits 
 		assert.equal(mock.frames[1].service_tier, 'priority');
 		assert.equal(done.parts.filter(p => p.value === 'complete').length, 1);
 		assert.deepEqual(stats, [[42, 'full'], [42, 'delta']]);
+		assert.deepEqual(receipts, [['WS 全量', 'Fast'], ['WS 增量', 'Fast']]);
 	} finally { mock.routes.dispose(); b.dispose(); }
 });
 await check('unexpected generation during warmup must not trigger another request', async () => {

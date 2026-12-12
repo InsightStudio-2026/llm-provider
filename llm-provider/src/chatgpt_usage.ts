@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { GptWindow, STALL_MS, type Activity } from './chatgpt_window';
 import type { Transfer } from './chatgpt_continuation';
+import { speedMarkdown, type SpeedSample } from './chatgpt_metrics';
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { defaultCodexHome } from "./chatgpt_catalog";
 import { buildQuotaBarSvgDataUri, createSourceStatusItem, formatResetCountdown } from "./model_status_bar";
@@ -185,6 +186,11 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		if (!await stats.cancel(id)) { void vscode.window.showWarningMessage('请求已结束或无法通知处理窗口。'); }
 	}
 
+	recordSpeed(accountId: string, sample: SpeedSample) {
+		if (this.closing || !this.selectAccount() || accountId !== this.account) { return; }
+		this.stats.recordSpeed(sample);
+	}
+
 	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens?: number, tool = false, accountId?: string, transfer?: Transfer): void {
 		if (this.closing || !this.selectAccount()) { return; }
 		if (accountId !== undefined && accountId !== this.account) { this.render(); return; }
@@ -311,6 +317,7 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 				md.appendMarkdown(`累计 ${Math.max(0, Math.floor((now - a.since) / 1000))} 秒 · ${Math.floor(wait / 1000)} 秒无新进展${wait >= STALL_MS ? ' $(warning) 等待较久' : ''}\n\n`);
 			}
 		}
+		if (totals.speeds.length) { md.appendMarkdown(speedMarkdown(totals.speeds)); }
 		if (totals.shadow) {
 			md.appendMarkdown(`**WS 影子评估** · 可增量续轮 ${totals.eligible}/${totals.candidates} · HTTP 请求体 ${size(totals.baseline)} · 预计 WS ${size(totals.estimate)}（未计预热和协议开销）\n\n`);
 		}

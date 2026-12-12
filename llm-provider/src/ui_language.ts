@@ -23,6 +23,7 @@ export function localizeReasoningSchema(
 		high: "高",
 		xhigh: "更高",
 		max: "最高",
+		ultra: "Ultra（并行）",
 		auto: "自动（由服务端决定）",
 	};
 	const descriptions: Record<string, string> = {
@@ -34,6 +35,7 @@ export function localizeReasoningSchema(
 		high: "较高推理强度，用于较复杂的问题。",
 		xhigh: "更高推理强度，通常需要更长时间。",
 		max: "最高推理强度，可能消耗更多时间和 Token。",
+		ultra: "宿主支持时主动委派可并行的独立任务，可能消耗更多额度。",
 		auto: "不发送显式思考参数，由服务端选择默认行为。",
 	};
 	const previousLabels = effort.enumItemLabels as string[] | undefined;

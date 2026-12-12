@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.100] - 2026-12-12
+
+- Offer **Ultra** in the native reasoning picker for eligible GPT models at either speed. Resolve the wire effort from the catalog and guide the primary agent to delegate independent work when permitted and `task` is available. Delegation is not forced.
+- Show requested and server-reported speed separately. Missing or unrecognized tiers remain unconfirmed. The GPT tab includes first-delta latency, end-to-end and estimated output-phase rates, and rolling 30-minute medians for the same model and effort.
+
 ## [1.5.99] - 2026-12-12
 
 - Use the native VS Code **Speed → Standard / Fast** control instead of a separate lightning button. Existing `-fast` IDs still support native pairing, saved sessions and direct selection on older hosts. Persistent remains a separate entry.

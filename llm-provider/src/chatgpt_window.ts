@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Transfer } from './chatgpt_continuation';
+import { cleanSpeed, type SpeedSample } from './chatgpt_metrics';
 
 const WINDOW = 30 * 60_000;
 const HEARTBEAT_EXPIRY = 20_000;
@@ -25,7 +26,7 @@ function snapshotActivity(a: Activity): Activity {
 		imageBytes: count(imageBytes) ? imageBytes : undefined };
 }
 export interface Sample { at: number; input: number; output: number; cached?: number; tool: boolean; transfer?: Transfer }
-interface Snapshot { at: number; samples: Sample[]; active: Activity[] }
+interface Snapshot { at: number; samples: Sample[]; active: Activity[]; speeds?: SpeedSample[] }
 
 export function summarize(samples: Sample[]) {
 	let input = 0, output = 0, known = 0, knownInput = 0, cached = 0, toolInput = 0, toolHits = 0;
@@ -68,6 +69,7 @@ export class GptWindow {
 	private readonly id = randomUUID();
 	private readonly directory?: string;
 	private samples: Sample[] = [];
+	private speeds: SpeedSample[] = [];
 	private peers: Snapshot[] = [];
 	private pending = Promise.resolve();
 	private wrote = false;
@@ -106,6 +108,11 @@ export class GptWindow {
 
 	get shared() { return !!this.directory && !this.failed; }
 
+	recordSpeed(sample: SpeedSample) {
+		const safe = cleanSpeed(sample);
+		if (safe) { this.speeds.push(safe); void this.publish(); }
+	}
+
 	record(sample: Sample) {
 		if (!validSample(sample)) { return; }
 		const { at, input, output, cached, tool } = sample;
@@ -118,11 +125,13 @@ export class GptWindow {
 	read(now = Date.now()) {
 		const samples = this.samples.filter(s => s.at > now - WINDOW && s.at <= now);
 		const active = [...this.active];
+		const speeds = this.speeds.filter(s => s.at > now - WINDOW && s.at <= now);
 		for (const peer of this.peers) {
+			for (const s of peer.speeds ?? []) { if (s.at > now - WINDOW && s.at <= now) { speeds.push(s); } }
 			for (const s of peer.samples) { if (s.at > now - WINDOW && s.at <= now) { samples.push(s); } }
 			if (now - peer.at < HEARTBEAT_EXPIRY) { active.push(...peer.active); }
 		}
-		return { ...summarize(samples), active };
+		return { ...summarize(samples), active, speeds };
 	}
 
 	private fail() {
@@ -136,8 +145,9 @@ export class GptWindow {
 	publish(now = Date.now()): Promise<void> {
 		this.samples = this.samples.filter(s => s.at > now - WINDOW);
 		const dir = this.directory;
-		if (!dir || (!this.active.size && !this.samples.length && !this.wrote)) { return this.pending; }
-		const snapshot: Snapshot = { at: now, samples: this.samples,
+		this.speeds = this.speeds.filter(s => s.at > now - WINDOW);
+		if (!dir || (!this.active.size && !this.samples.length && !this.speeds.length && !this.wrote)) { return this.pending; }
+		const snapshot: Snapshot = { at: now, samples: this.samples, speeds: this.speeds,
 			active: [...this.active].map(snapshotActivity) };
 		const data = JSON.stringify(snapshot);
 		this.wrote = true;
@@ -182,7 +192,8 @@ export class GptWindow {
 					if (name === `${this.id}.json` || name.endsWith('.tmp') || stat.size > 2_000_000) { continue; }
 					const peer: Snapshot = JSON.parse(await fs.readFile(file, 'utf8'));
 					if (!peer || !count(peer.at) || peer.at > Date.now() || !Array.isArray(peer.samples) || !Array.isArray(peer.active)) { continue; }
-					peers.push({ at: peer.at, samples: peer.samples.filter(validSample), active: peer.active.filter(a => a &&
+					const speeds = Array.isArray(peer.speeds) ? peer.speeds.map(cleanSpeed).filter((s): s is SpeedSample => !!s) : [];
+					peers.push({ at: peer.at, speeds, samples: peer.samples.filter(validSample), active: peer.active.filter(a => a &&
 						['connecting', 'waiting', 'streaming', 'offline', 'backoff'].includes(a.phase) && count(a.since) && count(a.progress) && a.since <= a.progress && a.progress <= peer.at).map(snapshotActivity) });
 				} catch { /* A stale, replaced or corrupt peer must not hide other writers. */ }
 			}

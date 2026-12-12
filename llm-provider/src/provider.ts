@@ -21,6 +21,7 @@ import {
 } from "./backend";
 import type { BackendDescriptor, HeadersRequestContext } from "./backend";
 import type { GptProgress } from './chatgpt_progress';
+import { kindBits, reportedTier, type SpeedSample, type Tier } from './chatgpt_metrics';
 import { CODEX_RESPONSES, GptHttpRequest } from './chatgpt_http';
 import type { Route } from './chatgpt_routes';
 import { wellFormedJsonStringify } from "./well_formed";
@@ -223,6 +224,9 @@ class StreamContext {
 	startedAt = 0;
 	/** Epoch ms of the first streamed delta (any kind); logs once. */
 	firstDeltaAt = 0;
+	deltaKinds = 0;
+	reportedTier: Tier = 'unknown';
+	terminalAt = 0;
 	/** Buffer for assembling streamed tool calls by index. */
 	readonly toolCallBuffers = new Map<number, { id?: string; name?: string; args: string }>();
 	/** Indices for which a tool call has been fully emitted. */
@@ -1478,7 +1482,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			});
 			// DeepSeek plain variants need an explicit Responses disable
 			// signal. GPT without an effort enum must send neither max nor none.
-			const effort = this.backend.vendor === "deepseek-v4" && !variant.thinking
+			const ultra = this.backend.vendor === 'insight-codex' && !variant.persistent && resolvedEffort === 'ultra';
+			const effort = ultra ? variant.ultraEffort : this.backend.vendor === "deepseek-v4" && !variant.thinking
 				? "none"
 				: resolvedEffort;
 			const effectiveThinking = variant.thinking && effort !== "none";
@@ -1795,7 +1800,11 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			// Backend request-body post-pass (GPT: store:false +
 			// reasoning.summary:'auto'; DeepSeek: identity — the wire bytes
 			// are unchanged for the DeepSeek path).
-			const finalBody = this.backend.transformRequestBody(requestBody, variant, options.modelOptions?._conversationId);
+			// Agent Host's Copilot SDK prompt is classified as background. Never
+			// inject delegation guidance into title, compaction or child requests.
+			const child = options.modelOptions?.agentId || options.modelOptions?.parentToolCallId || options.modelOptions?.isSubagent;
+			const delegate = ultra && !child && (kind === 'main-agent' || kind === 'background');
+			const finalBody = this.backend.transformRequestBody(requestBody, variant, options.modelOptions?._conversationId, delegate);
 			const streamIdleTimeoutMs = this.backend.streamIdleTimeout?.(variant);
 
 			if (auth.configurationId !== undefined && auth.configurationId !== this.backend.configurationId) {
@@ -1936,6 +1945,19 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				return; // The old conversation may finish, but cannot overwrite the new account/channel's usage.
 			}
 			const transfer = route?.finish(requestAuth === auth ? ctx.completedResponse : undefined, http?.uploaded);
+			if (isRealTurn && ctx.terminalAt) {
+				const sample: SpeedSample = {
+					at: ctx.terminalAt, model: variant.apiModel,
+					effort: variant.persistent ? 'persistent' : resolvedEffort ?? 'auto',
+					requested: finalBody.service_tier === 'priority' ? 'Fast' : 'Standard',
+					reported: ctx.reportedTier, elapsed: Math.max(0, ctx.terminalAt - ctx.startedAt),
+					first: ctx.firstDeltaAt ? Math.max(0, Math.min(ctx.firstDeltaAt, ctx.terminalAt) - ctx.startedAt) : undefined,
+					output: usage?.completion_tokens, kinds: ctx.deltaKinds,
+					transport: transfer?.route === 'delta' ? 'WS 增量' : transfer?.route === 'full' ? 'WS 全量' : 'HTTP',
+				};
+				this.log('gpt.speed', sample);
+				this.backend.recordSpeed?.(requestAuth.accountId ?? '', sample);
+			}
 			if (!usage && isRealTurn) { this.backend.recordEstimatedUsage?.(variant, auth, inputTokenCount, ctx.emittedText, ctx.reasoning); }
 			if (usage) {
 				if (isRealTurn) { this.backend.recordUsage?.(variant, requestAuth, usage, toolContinuation, transfer); }
@@ -2147,6 +2169,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 	 * thought before the answer. */
 	private markFirstDelta(ctx: StreamContext, kind: "text" | "reasoning" | "tool"): void {
 		ctx.progress?.delta();
+		ctx.deltaKinds |= kindBits[kind];
 		if (ctx.firstDeltaAt > 0 || ctx.startedAt === 0) { return; }
 		ctx.firstDeltaAt = Date.now();
 		this.log("stream.ttft", { ms: ctx.firstDeltaAt - ctx.startedAt, kind });
@@ -2371,7 +2394,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			}
 			ctx.activeThinkingId = undefined;
 			const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value, ctx.hostToolNames, ctx.conversationId) ?? parsedArgs.value;
-			ctx.progress?.delta();
+			this.markFirstDelta(ctx, 'tool');
 			progress.report(new vscode.LanguageModelToolCallPart(callId, hostName, args));
 			emittedCalls.add(callId);
 			argBuffers.delete(callId);
@@ -2515,6 +2538,10 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 						case "response.completed":
 						case "response.incomplete": {
 							const response = evt.response as Record<string, unknown> | undefined;
+							if (gpt) {
+								ctx.terminalAt = Date.now();
+								ctx.reportedTier = reportedTier(response?.service_tier);
+							}
 							if (gpt && response && type === 'response.completed') {
 								// Codex may omit output snapshots after streaming individual done items.
 								ctx.completedResponse = Array.isArray(response.output) && response.output.length

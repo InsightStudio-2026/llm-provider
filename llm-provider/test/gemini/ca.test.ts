@@ -2445,6 +2445,13 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 		const a = new ChatGptStatusTracker(undefined, root);
 		const b = new ChatGptStatusTracker(undefined, root);
 		try {
+			const timing = { model: 'gpt-test', effort: 'high', transport: 'HTTP', elapsed: 2000, first: 1000, output: 80, kinds: 5 } as const;
+			const at = Date.now();
+			a.recordSpeed(account, { ...timing, at: at - 4, requested: 'Standard', reported: 'unknown', output: 40 });
+			a.recordSpeed(account, { ...timing, at: at - 3, requested: 'Fast', reported: 'Fast' });
+			a.recordSpeed(account, { ...timing, at: at - 2, requested: 'Fast', reported: 'unknown', output: undefined });
+			b.recordSpeed(account, { ...timing, at: at - 1, requested: 'Fast', reported: 'Fast', effort: 'low', output: 5000 });
+			b.recordSpeed(account, { ...timing, at, requested: 'Fast', reported: 'Standard' });
 			a.recordTurnUsage(100, 1, 0, false, account, { route: 'shadow', eligible: false, bytes: 1024, estimate: 2048 });
 			b.recordTurnUsage(300, 1, 240, true, account, { route: 'shadow', eligible: true, bytes: 4096, estimate: 1024 });
 			await Promise.all([a.shutdown(), b.shutdown()]);
@@ -2454,6 +2461,10 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 				await vi.waitFor(() => expect(tooltip()).toContain('2 次请求 · 输入 400 · 输出 2 · 缓存命中 240（60.0%）'));
 				await idle.sync();
 				expect(tooltip()).toContain('**工具续轮** 80.0%');
+				expect(tooltip()).toContain('服务端回报 **Standard**（未按 Fast 执行）');
+				expect(tooltip()).toContain('输出阶段（正文、工具） 1.00 s · 估算 80.0 tk/s');
+				expect(tooltip()).toContain('Fast 请求 4 · 确认 Fast 2 · Standard 1 · 未确认 1');
+				expect(tooltip()).toContain('Standard 20.0 tk/s（1 次） · Fast 40.0 tk/s（2 次）');
 				expect(tooltip()).toContain('可增量续轮 1/1 · HTTP 请求体 5.0 KiB · 预计 WS 3.0 KiB');
 				idle.recordTurnUsage(11, 2, undefined, false, account, { route: 'full', eligible: false, bytes: 1024, estimate: 1024 });
 				expect(tooltip()).toContain('全量 1 · 增量 0 · 转 HTTP 0');

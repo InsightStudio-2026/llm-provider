@@ -1,6 +1,6 @@
 // Pure tests for the ChatGPT catalog (`src/chatgpt_catalog.ts`).
-// Multi-writer cache fault tolerance, visibility filtering, the `ultra`
-// effort exclusion (not an effort — §2.6), retirement passthrough,
+// Multi-writer cache fault tolerance, visibility filtering, picker-only
+// Ultra mapping, retirement passthrough,
 // static fallback, and the picker configurationSchema contract (§2.8:
 // group:'navigation' + non-empty enum + REQUIRED default).
 //
@@ -91,6 +91,18 @@ const GOOD_CACHE = {
 		[['gpt-eligible-fast', 'gpt-eligible'], ['gpt-legacy-fast', 'gpt-legacy']]);
 }
 
+{
+	const models = [
+		{ slug: 'gpt-eligible', supported_reasoning_levels: ['high', 'xhigh', 'max', { effort: 'ultra' }], multi_agent_reasoning_effort: 'xhigh', service_tiers: [{ id: 'priority' }] },
+		{ slug: 'gpt-invalid', supported_reasoning_levels: ['high', 'max', 'ultra'], multi_agent_reasoning_effort: 'ultra' },
+		{ slug: 'gpt-no-mode', supported_reasoning_levels: ['high', 'max'], multi_agent_reasoning_effort: 'high' },
+	];
+	const entries = loadChatGptCatalog(tmpCache({ models: models.map(m => ({ ...m, visibility: 'list' })) })).entries;
+	assertDeep('Ultra supports both speeds, falls back to max, never inferred from the target alone',
+		entries.map(e => [e.id, e.ultraEffort, e.configurationSchema.properties.reasoningEffort.enum.includes('ultra')]),
+		[['gpt-eligible', 'xhigh', true], ['gpt-eligible-fast', 'xhigh', true], ['gpt-invalid', 'max', true], ['gpt-no-mode', undefined, false]]);
+}
+
 // Persistent mode (§2.9): a listed `persistent` level + server instructions
 // yield a pinned `-persistent` alias; `persistent` never enters effort enums.
 {
@@ -111,7 +123,8 @@ const GOOD_CACHE = {
 		entries.filter(e => e.persistent).map(e => [e.id, e.apiModel]),
 		[['gpt-6.3-astra-persistent', 'gpt-6.3-astra'], ['gpt-default-mode-persistent', 'gpt-default-mode']]);
 	const base = entries.find(e => e.id === 'gpt-6.3-astra');
-	assertDeep('persistent and ultra stay out of the effort enum', base.reasoningLevels, ['low', 'medium']);
+	assertDeep('persistent and ultra stay out of wire efforts', base.reasoningLevels, ['low', 'medium']);
+	assertDeep('Ultra without max uses the last real effort', base.ultraEffort, 'medium');
 	assertOk('effort picker never offers persistent', !(base.configurationSchema.properties.reasoningEffort.enum.includes('persistent')));
 	const alias = entries.find(e => e.id === 'gpt-6.3-astra-persistent');
 	assertOk('alias pins the mode without an effort picker', alias.persistent === true && JSON.stringify(alias.configurationSchema) === '{}');

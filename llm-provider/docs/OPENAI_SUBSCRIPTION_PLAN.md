@@ -59,8 +59,7 @@
   effort 再高也无块）。summary 官方值 `auto/concise/detailed`，
   `auto` = 模型可用的最详细 summarizer。
 - effort 官方枚举超集：`none/minimal/low/medium/high/xhigh/max`
-  （支持因模型而异）。**Ultra 不是 effort**——官方定位为子代理
-  并行模式（multi-agent），enum 组装勿混入。
+  （支持因模型而异）。**Ultra 是选择器模式，不是线上 effort**。从 1.5.100 起，仅当目录列出 `ultra` 时才加入普通及 Fast 模型的选择器。按 Codex 的 `resolve_reasoning_effort` 先取有效的 `multi_agent_reasoning_effort`，否则依次取 `max`、最后一个普通档、`medium`。只对有 `task` 的主会话候选追加委派提示；排除已识别的子任务、标题、摘要和 Persistent。宿主未传子任务标识时，依赖提示中的主代理限制和宿主权限，不能保证实际调度。
 - system 通道：顶层 `instructions` 字段（system 消息的官方等价）。
 
 ### 2.3 SSE 流事件与 usage
@@ -235,6 +234,8 @@ HEAD 探测，同宿主并发共享进行中的探测；每次等待最多 90 �
 - 只在同一用户回合内续传。内存中用完整历史摘要、工具 ID 与真实响应 ID 校验，拒绝宿主合成 ID、未完成回复、缺失工具结果和参数改写。账号、登录凭据、模型、模式或连接变更不沿用旧链。最多 16 个会话槽，闲置 10 分钟释放，连接满 55 分钟不再复用。
 - 预发送失败、尺寸超限或上游明确拒绝旧响应 ID 时可用 HTTP 完整重建。无协商上限时限 8 MiB，有上限时本地另限 32 MiB。生成帧发送后遇到状态不明的断线不自动重放。取消时如已有上游 ID 则尽力发 `response.interrupt` 再关闭连接，不保证服务端确认。
 
+**速度回执（1.5.100）**：HTTP 与 WS 共用终态解析，仅以 `response.completed` / `response.incomplete` 的 `response.service_tier` 为准。`priority` / `fast` 计 Fast，`default` / `standard` 计 Standard，其余为未确认。没有用量也保留回执，不计作零缓存命中。共享窗口的速度快照仅保存模型标识、档位、时间、传输类别、输出类型标记和输出数量。输出阶段不足 100 ms 或用量未知时不计算阶段速度。`gpt.speed` 可查单次记录。
+
 ### 2.8 宿主机制（fork 侧一手核实）
 
 > 路径相对 `InsightOS/shells/Investment/vscode`。全部 HIGH 置信
@@ -401,8 +402,8 @@ persistent-reasoning 指南 + openai/codex 源码 + 本机 codex 0.175.0
 
 **本扩展适配**（1.5.92，Fast 同款目录驱动范式）：
 
-- 目录：`persistent` 与 `ultra` 一样**逐出 effort enum**
-  （原样上线是 400）；level+instructions 齐备且无 slug 碰撞时合成
+- 目录：`persistent` 保持独立，不进入思考强度选择器；
+  level+instructions 齐备且无 slug 碰撞时合成
   `<slug>-persistent` 本地别名（apiModel 不变，无 effort 选择器，
   显示 `∞ Persistent（更多额度）`）。grace 保留语义与 Fast 一致：
   整行缺失/字段缺失为不可判定→保留 300s；列出但 levels 明确无

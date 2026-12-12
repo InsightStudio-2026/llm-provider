@@ -9,8 +9,8 @@
  * Static-fallback corrections vs. the InsightOS source (which predates
  * the 2026-09-08 official lineup audit, docs/OPENAI_SUBSCRIPTION_PLAN.md
  * §2.6): `gpt-5.4-mini` retired 2026-08-31 and is dropped; `ultra` is
- * NOT an effort (official positioning: subagent parallelism mode) and is
- * dropped from every enum. `gpt-5.6-sol` is added per the official
+ * a picker mode only for explicitly capable dynamic entries, never a
+ * fallback wire effort. `gpt-5.6-sol` is added per the official
  * recommended lineup with the same effort ladder as its family sibling
  * terra (the dynamic models_cache overrides this whenever present).
  */
@@ -59,6 +59,7 @@ export interface ModelCacheEntry {
 	description?: string;
 	supported_reasoning_levels?: Array<string | { effort?: string; description?: string }>;
 	default_reasoning_level?: string;
+	multi_agent_reasoning_effort?: string;
 	/** Server-authored instruction blocks. Only the persistent-mode pair is
 	 * consumed (§2.9): the behavior instructions and the turn-budget template
 	 * the client injects when the operator selects the persistent route. */
@@ -242,12 +243,12 @@ const OFFICIAL_EFFORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	high: "Greater reasoning depth for complex problems",
 	xhigh: "Extra high reasoning depth for complex problems",
 	max: "Maximum reasoning depth for the hardest problems",
+	ultra: "Proactively delegate independent work when the host supports subagents. May use more quota.",
 };
 
 /** Level names that are modes, not wire efforts: `ultra` is subagent
  * parallelism (§2.6); `persistent` is the 24h time-budget mode whose wire
- * effort is "disabled" (§2.9). Both must stay out of the effort enum —
- * sending either verbatim as reasoning.effort is a 400. */
+ * effort is "disabled" (§2.9). Neither is a literal wire effort. */
 const NON_EFFORT_LEVELS: ReadonlySet<string> = new Set(["ultra", "persistent"]);
 
 /** Extract effort names from either cache shape (string[] or [{effort}]). */
@@ -305,6 +306,10 @@ function fromCacheEntry(m: ModelCacheEntry): CatalogEntry | undefined {
 		return undefined;
 	}
 	const levels = extractReasoningLevels(m.supported_reasoning_levels);
+	const preferred = m.multi_agent_reasoning_effort;
+	const supportsUltra = rawLevelNames(m.supported_reasoning_levels).includes('ultra');
+	const mapped = preferred && levels.includes(preferred) ? preferred : levels.includes('max') ? 'max' : levels.at(-1);
+	const ultraEffort = supportsUltra ? mapped ?? 'medium' : undefined;
 	const def =
 		typeof m.default_reasoning_level === "string" && !NON_EFFORT_LEVELS.has(m.default_reasoning_level)
 			? m.default_reasoning_level
@@ -315,7 +320,8 @@ function fromCacheEntry(m: ModelCacheEntry): CatalogEntry | undefined {
 		tooltip: m.description || m.display_name || m.slug,
 		apiModel: m.slug,
 		billing: CHATGPT_BILLING,
-		thinking: levels.length > 0,
+		thinking: levels.length > 0 || !!ultraEffort,
+		ultraEffort,
 		// The GPT-5.x family is multimodal (platform docs: input modalities
 		// text+image for every current slug) — images travel as Responses
 		// `input_image` items, which messagesToResponsesInput already emits.
@@ -483,13 +489,13 @@ export function createCatalogReader(log: (message: string) => void, now = Date.n
  * picker button renders an empty label (§2.8 portability risk 1).
  */
 export function buildConfigurationSchema(entry: CatalogEntry): Record<string, unknown> {
-	if (!entry.reasoningLevels || entry.reasoningLevels.length === 0) {
+	if (entry.persistent || (!entry.reasoningLevels?.length && !entry.ultraEffort)) {
 		return {};
 	}
-	// Expose the picker alias "off" only when this model supports none.
-	// Fold none into that single entry rather than displaying duplicates.
-	const catalogLevels = entry.reasoningLevels.filter((l) => l !== "none");
-	const levels = entry.reasoningLevels.includes("none")
+	const wireLevels = entry.reasoningLevels ?? [];
+	const catalogLevels = wireLevels.filter((l) => l !== "none");
+	if (entry.ultraEffort) { catalogLevels.push('ultra'); }
+	const levels = wireLevels.includes("none")
 		? ["off", ...catalogLevels]
 		: catalogLevels;
 	const rawDef = entry.defaultReasoningLevel === "none"
