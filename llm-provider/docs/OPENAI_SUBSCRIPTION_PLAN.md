@@ -229,6 +229,12 @@ HEAD 探测，同宿主并发共享进行中的探测；每次等待最多 90 �
 请求标识和空停止标记通知，通常在下一次 5 秒轮询生效。活动快照还包含
 重试码、尝试次数和体积，不含消息、图片、凭据或会话标识。
 
+**WebSocket v2（1.5.98，实验）**：参考 [Codex 客户端](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/core/src/client.rs) 与 [WS 端点](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/codex-api/src/endpoint/responses_websocket.rs)。默认 `shadow` 只用 HTTP；面板按已报告用量的样本比较 HTTP 请求体（含尝试）与未压缩 WS 估算（不含预热、重试和协议开销），不代表节省的 Token 或实际网络流量。
+
+- `auto` / `websocket` 使用固定订阅端点和 `store:false`。新连接可用 `generate:false` 预热指令和工具，再引用其响应 ID 发送用户输入。全量帧和增量帧都保留推理参数、工具和速度档位。缺会话标识、辅助请求及 Persistent 不参与；同会话并发走 HTTP。
+- 只在同一用户回合内续传。内存中用完整历史摘要、工具 ID 与真实响应 ID 校验，拒绝宿主合成 ID、未完成回复、缺失工具结果和参数改写。账号、登录凭据、模型、模式或连接变更不沿用旧链。最多 16 个会话槽，闲置 10 分钟释放，连接满 55 分钟不再复用。
+- 预发送失败、尺寸超限或上游明确拒绝旧响应 ID 时可用 HTTP 完整重建。无协商上限时限 8 MiB，有上限时本地另限 32 MiB。生成帧发送后遇到状态不明的断线不自动重放。取消时如已有上游 ID 则尽力发 `response.interrupt` 再关闭连接，不保证服务端确认。
+
 ### 2.8 宿主机制（fork 侧一手核实）
 
 > 路径相对 `InsightOS/shells/Investment/vscode`。全部 HIGH 置信

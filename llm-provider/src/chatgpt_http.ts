@@ -91,6 +91,8 @@ function compress(json: string): Promise<Uint8Array | undefined> {
  * failures and a transport drop before the first model output. */
 export class GptHttpRequest {
 	private attempt = 0;
+	uploaded = 0;
+	reserveAttempt() { this.attempt++; }
 	private encoded?: Uint8Array;
 	private readonly bytes: number;
 	private prepared = false;
@@ -130,6 +132,7 @@ export class GptHttpRequest {
 			await this.network.wait(this.signal, this.progress);
 			this.signal.throwIfAborted();
 			const compressed = this.network.compressionRejected ? undefined : this.encoded;
+			this.uploaded += compressed?.byteLength ?? this.bytes;
 			this.progress.attempt(++this.attempt, MAX_ATTEMPTS, this.bytes, compressed?.byteLength);
 			const timeout = new AbortController();
 			const timer = setTimeout(() => timeout.abort(new DOMException('Connection timed out', 'TimeoutError')), this.timeoutMs);

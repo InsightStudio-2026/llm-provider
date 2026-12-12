@@ -2445,8 +2445,8 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 		const a = new ChatGptStatusTracker(undefined, root);
 		const b = new ChatGptStatusTracker(undefined, root);
 		try {
-			a.recordTurnUsage(100, 1, 0, false, account);
-			b.recordTurnUsage(300, 1, 240, true, account);
+			a.recordTurnUsage(100, 1, 0, false, account, { route: 'shadow', eligible: false, bytes: 1024, estimate: 2048 });
+			b.recordTurnUsage(300, 1, 240, true, account, { route: 'shadow', eligible: true, bytes: 4096, estimate: 1024 });
 			await Promise.all([a.shutdown(), b.shutdown()]);
 			const idle = new ChatGptStatusTracker(undefined, root);
 			try {
@@ -2454,7 +2454,9 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 				await vi.waitFor(() => expect(tooltip()).toContain('2 次请求 · 输入 400 · 输出 2 · 缓存命中 240（60.0%）'));
 				await idle.sync();
 				expect(tooltip()).toContain('**工具续轮** 80.0%');
-				idle.recordTurnUsage(11, 2, undefined, false, account);
+				expect(tooltip()).toContain('可增量续轮 1/1 · HTTP 请求体 5.0 KiB · 预计 WS 3.0 KiB');
+				idle.recordTurnUsage(11, 2, undefined, false, account, { route: 'full', eligible: false, bytes: 1024, estimate: 1024 });
+				expect(tooltip()).toContain('全量 1 · 增量 0 · 转 HTTP 0');
 				expect(tooltip()).toContain('**最近一次** 未知');
 				expect(tooltip()).toContain('3 次请求 · 输入 411');
 				auth.mockReturnValue({ ...fixture, token: 'other-token', accountId: 'other-account' });

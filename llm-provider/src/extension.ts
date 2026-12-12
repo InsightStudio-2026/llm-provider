@@ -141,8 +141,8 @@ export function activate(context: vscode.ExtensionContext) {
 		const gpt = createChatGptDescriptor({
 			log: (m) => outputChannel.appendLine(m),
 			onActivity: (account, activity, cancel) => chatgptStatus.startActivity(account, activity, cancel),
-			onUsage: (u, account, tool) => chatgptStatus.recordTurnUsage(
-				u.prompt_tokens ?? 0, u.completion_tokens ?? 0, u.prompt_cache_hit_tokens, tool, account,
+			onUsage: (u, account, tool, transfer) => chatgptStatus.recordTurnUsage(
+				u.prompt_tokens ?? 0, u.completion_tokens ?? 0, u.prompt_cache_hit_tokens, tool, account, transfer,
 			),
 		});
 		registerSpeedButtons(context, gpt, m => outputChannel.appendLine(m));

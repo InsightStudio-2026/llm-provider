@@ -22,6 +22,7 @@ import {
 import type { BackendDescriptor, HeadersRequestContext } from "./backend";
 import type { GptProgress } from './chatgpt_progress';
 import { CODEX_RESPONSES, GptHttpRequest } from './chatgpt_http';
+import type { Route } from './chatgpt_routes';
 import { wellFormedJsonStringify } from "./well_formed";
 import { fetchWithRetry } from "./transport";
 import { readSseLines } from "./sse";
@@ -250,6 +251,7 @@ class StreamContext {
 	conversationId: string | undefined;
 	requestHeaders: HeadersRequestContext = {};
 	progress?: GptProgress;
+	completedResponse?: Record<string, unknown>;
 	transportInterrupted = false;
 	bufferedOutput = false;
 	/** Whether we've already shown the "💭 Thinking..." text fallback this turn. */
@@ -1412,6 +1414,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		let cancelSub: vscode.Disposable | undefined;
 		let failed = false;
 		let imageBytes = 0, sentImages = 0;
+		let route: Route | undefined;
 		// Capture-progress wraps the host progress so that we can both:
 		//   (a) catch errors from progress.report (host-side issues), and
 		//   (b) accumulate emitted text / tool calls into the per-turn ctx
@@ -1830,9 +1833,18 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			const send = (currentHeaders: Record<string, string>) => http
 				? http.send(currentHeaders)
 				: fetchWithRetry(endpoint, { ...init, headers: currentHeaders }, abort.signal, log, 3, CONNECT_TIMEOUT_MS, 1000, REQUEST_RETRY_POLICY);
-			let response = this.backend.sendChatRequest && protocol === 'chat-completions'
+			if (http && ctx.progress && ctx.conversationId?.trim() && isRealTurn) {
+				route = this.backend.routes?.begin({
+					mode: variant.persistent ? 'http' : this.backend.transport ?? 'http',
+					conversation: ctx.conversationId, variant: variant.id, tool: toolContinuation,
+					prewarm: !!this.backend.prewarm, body: finalBody, headers,
+					signal: abort.signal, progress: ctx.progress,
+				});
+			}
+			const socketResponse = route && http ? await route.open(http) : undefined;
+			let response = socketResponse ?? (this.backend.sendChatRequest && protocol === 'chat-completions'
 				? await this.backend.sendChatRequest(endpoint, init, abort.signal, log, variant)
-				: await send(headers);
+				: await send(headers));
 
 			if (response.status === 401 && this.backend.onAuthFailure) {
 				const recovered = await this.backend.onAuthFailure();
@@ -1909,7 +1921,9 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 					// Retry only a broken transport before any output, never a model/tool error.
 					if (!http || !response.ok || !ctx.transportInterrupted) { throw error; }
 					const hasOutput = ctx.firstDeltaAt || ctx.emittedToolCalls.length || ctx.reasoning || ctx.emittedText || ctx.bufferedOutput;
-					if (!await http.retryNetwork(error, !hasOutput)) { throw error; }
+					if (route?.isSocket) {
+						if (hasOutput || !route.canRebuild(error)) { throw error; }
+					} else if (!await http.retryNetwork(error, !hasOutput)) { throw error; }
 					const nextHeaders = { ...currentHeaders };
 					const state = ctx.requestHeaders.readTurnState?.();
 					if (state) { nextHeaders['x-codex-turn-state'] = state; }
@@ -1921,9 +1935,10 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			if ((auth.configurationId !== undefined && auth.configurationId !== this.backend.configurationId) || ctx.reasoningEpoch !== this._reasoningEpoch) {
 				return; // The old conversation may finish, but cannot overwrite the new account/channel's usage.
 			}
+			const transfer = route?.finish(requestAuth === auth ? ctx.completedResponse : undefined, http?.uploaded);
 			if (!usage && isRealTurn) { this.backend.recordEstimatedUsage?.(variant, auth, inputTokenCount, ctx.emittedText, ctx.reasoning); }
 			if (usage) {
-				if (isRealTurn) { this.backend.recordUsage?.(variant, requestAuth, usage, toolContinuation); }
+				if (isRealTurn) { this.backend.recordUsage?.(variant, requestAuth, usage, toolContinuation, transfer); }
 				// Refine the chars/token estimator now that we know the real
 				// prompt_tokens for this request's input chars. We use the
 				// local `requestInputChars` captured before fetch — NOT an
@@ -2071,6 +2086,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			throw err;
 		} finally {
 			cancelSub?.dispose();
+			route?.finish();
 			ctx.progress?.finish(failed ? 'failed' : 'completed');
 		}
 	}
@@ -2312,6 +2328,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		let hasText = false;
 		const partSnapshots: string[] = [];
 		const messageSnapshots: string[] = [];
+		const finishedItems: Record<string, unknown>[] = [];
 		const emitText = (text: string) => {
 			ctx.activeThinkingId = undefined;
 			this.markFirstDelta(ctx, "text");
@@ -2480,6 +2497,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 						}
 						case "response.output_item.done": {
 							const item = evt.item as Record<string, unknown> | undefined;
+							if (gpt && item) { finishedItems.push(item); }
 							if (item && typeof item.type === "string" && persistentItemKinds.has(item.type)) {
 								if (item.type === "reasoning_deadline") {
 									this.log("responses.persistent_deadline", { deadline: item.deadline, reason: item.reason });
@@ -2497,6 +2515,11 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 						case "response.completed":
 						case "response.incomplete": {
 							const response = evt.response as Record<string, unknown> | undefined;
+							if (gpt && response && type === 'response.completed') {
+								// Codex may omit output snapshots after streaming individual done items.
+								ctx.completedResponse = Array.isArray(response.output) && response.output.length
+									? response : { ...response, output: finishedItems };
+							}
 							const usage = response?.usage as ResponsesUsage | undefined;
 							// BOTH terminal-success events carry usage. The
 							// incomplete branch used to skip this, so a truncated

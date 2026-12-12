@@ -21,6 +21,12 @@ Command titles and native settings descriptions are Chinese by default, includin
 
 Qwen, GLM and Gemini switches require a window reload because they change the registered picker catalog. Their management commands remain available while disabled.
 
+## GPT transport
+
+`llmProvider.chatgpt.transport` defaults to `shadow`: use HTTP and locally estimate eligible tool continuations and WebSocket payload sizes. `http` disables comparison, `auto` tries WebSocket for tool workflows (preferring HTTP for full frames over 4 MiB), and `websocket` prefers WebSocket subject to safety and size limits. `llmProvider.chatgpt.prewarm` controls non-generating warmup. Persistent and requests without a conversation ID stay on HTTP.
+
+Try `auto` in a new chat with several file reads. The GPT tooltip distinguishes full and incremental WS requests from HTTP fallbacks. Continuation requires a matching completed tool response on the same connection. It does not resume partial output after disconnection. Check completed tool actions before retrying.
+
 ## Qwen connections and request controls
 
 **Qwen: Add Connection** offers API-key or explicit no-authentication mode. Disabled connections remain available under **Qwen: Manage Connections**. Model definitions and overrides support `thinkingEffort.levels/default`, `enableThinking`, `reasoningProtocol`, `includeUsage`, and `outputParameter`. An explicit `reasoningEffort: auto` leaves thinking parameters to the service.

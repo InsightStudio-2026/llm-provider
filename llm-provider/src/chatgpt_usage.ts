@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { GptWindow, STALL_MS, type Activity } from './chatgpt_window';
+import type { Transfer } from './chatgpt_continuation';
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { defaultCodexHome } from "./chatgpt_catalog";
 import { buildQuotaBarSvgDataUri, createSourceStatusItem, formatResetCountdown } from "./model_status_bar";
@@ -184,12 +185,12 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		if (!await stats.cancel(id)) { void vscode.window.showWarningMessage('请求已结束或无法通知处理窗口。'); }
 	}
 
-	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens?: number, tool = false, accountId?: string): void {
+	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens?: number, tool = false, accountId?: string, transfer?: Transfer): void {
 		if (this.closing || !this.selectAccount()) { return; }
 		if (accountId !== undefined && accountId !== this.account) { this.render(); return; }
 		const input = tokenCount(promptTokens);
 		const cached = cachedTokens !== undefined && Number.isFinite(cachedTokens) ? Math.min(input, tokenCount(cachedTokens)) : undefined;
-		this.stats.record({ at: Date.now(), input, output: tokenCount(completionTokens), cached, tool });
+		this.stats.record({ at: Date.now(), input, output: tokenCount(completionTokens), cached, tool, transfer });
 		this.render(true);
 	}
 
@@ -296,7 +297,8 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 			for (const a of active) {
 				const now = Date.now();
 				const wait = Math.max(0, now - a.progress);
-				const phase = { connecting: '等待响应头', waiting: '等待首个输出', streaming: '接收输出', offline: '等待网络恢复', backoff: '等待重试' }[a.phase];
+				const transport = a.ws ? { handshake: 'WS 握手', warmup: 'WS 预热', full: 'WS 全量', delta: 'WS 增量' }[a.ws] : 'HTTP';
+				const phase = transport + ' · ' + { connecting: a.ws ? '发送准备' : '等待响应头', waiting: '等待首个输出', streaming: '接收输出', offline: '等待网络恢复', backoff: '等待重试' }[a.phase];
 				const attempt = a.attempt ? ` · 第 ${a.attempt}/${a.limit ?? 3} 次尝试` : '';
 				const reason = a.reason ? ` · 上次：${a.reason}` : '';
 				const delay = a.retryAt ? ` · ${Math.max(0, Math.ceil((a.retryAt - now) / 1000))} 秒后重试` : '';
@@ -304,10 +306,16 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 				md.appendMarkdown(`**${phase}** · ${new Date(a.since).toLocaleTimeString()} 开始${attempt}${reason}${delay}${stop}\n\n`);
 				if (a.bytes && a.upload) {
 					const body = a.upload < a.bytes ? `${size(a.bytes)} → ${size(a.upload)} (Zstd)` : size(a.bytes);
-					md.appendMarkdown(`请求体 ${body} · 含图 ${a.images ?? 0} 张（编码后 ${size(a.imageBytes ?? 0)}）\n\n`);
+					md.appendMarkdown(`请求体 ${body} · 完整历史含图 ${a.images ?? 0} 张（编码后 ${size(a.imageBytes ?? 0)}）\n\n`);
 				}
 				md.appendMarkdown(`累计 ${Math.max(0, Math.floor((now - a.since) / 1000))} 秒 · ${Math.floor(wait / 1000)} 秒无新进展${wait >= STALL_MS ? ' $(warning) 等待较久' : ''}\n\n`);
 			}
+		}
+		if (totals.shadow) {
+			md.appendMarkdown(`**WS 影子评估** · 可增量续轮 ${totals.eligible}/${totals.candidates} · HTTP 请求体 ${size(totals.baseline)} · 预计 WS ${size(totals.estimate)}（未计预热和协议开销）\n\n`);
+		}
+		if (totals.full + totals.delta + totals.fallback) {
+			md.appendMarkdown(`**WS 传输** · 全量 ${totals.full} · 增量 ${totals.delta} · 转 HTTP ${totals.fallback}\n\n`);
 		}
 		if (latest) {
 			const rate = (hits: number | undefined, total: number) => hits !== undefined && total > 0 ? `${(100 * hits / total).toFixed(1)}%` : '未知';

@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.98] - 2026-12-12
+
+- GPT transport modes: `shadow` (default, HTTP with local delta estimates), `http`, `auto` and experimental `websocket`. The last two support dedicated connections, optional prewarming, incremental tool continuations and protocol interrupts.
+- The GPT tooltip separates estimates from actual routes. History mismatches require full context. Upgrade failures, oversized messages and explicit lost anchors can fall back to HTTP. No automatic replay of an ambiguous WebSocket generation. Persistent stays on HTTP.
+
 ## [1.5.97] - 2026-12-12
 
 - GPT subscription requests pause uploads while offline and can retry a transport failure before model output. The panel shows wait phase, attempts, failure reason, body and image sizes. After stopping chat, confirm Stop Transfer for a lingering request by start time, including from another window on the same account.

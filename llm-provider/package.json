@@ -3,7 +3,7 @@
   "publisher": "InsightStudio-2026",
   "displayName": "LLM Provider",
   "description": "在 GitHub Copilot Chat 中使用 DeepSeek V4、ChatGPT，以及可选的 Qwen 国内 Token 套餐和 GLM 国内 Coding 套餐模型。",
-  "version": "1.5.97",
+  "version": "1.5.98",
   "icon": "assets/icon.png",
   "author": {
     "name": "Insight Studio",
@@ -1068,6 +1068,20 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "ChatGPT（Codex 订阅）后端总开关。关闭后，GPT 模型不再出现在模型选择器中。"
+        },
+        "llmProvider.chatgpt.transport": {
+          "type": "string",
+          "enum": ["http", "shadow", "auto", "websocket"],
+          "enumItemLabels": ["仅 HTTP", "影子评估（实际走 HTTP）", "自动选择", "优先 WebSocket（实验）"],
+          "default": "shadow",
+          "scope": "application",
+          "description": "GPT 订阅传输方式。影子评估只计算增量资格；自动和实验模式允许使用长连接，无法安全续传时重建完整上下文。"
+        },
+        "llmProvider.chatgpt.prewarm": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "在新的 GPT WebSocket 连接上使用 generate:false 预热工具和指令，不提前生成回复。"
         },
         "llmProvider.chatgpt.compressRequests": {
           "type": "boolean",

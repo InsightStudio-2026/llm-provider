@@ -30,6 +30,11 @@ export class GptProgress {
 		this.log(`[gpt.request] #${this.id} connecting toolContinuation=${tool} sessionHeader=${!!headers['session-id']} turnStateReplayed=${!!headers['x-codex-turn-state']}`);
 	}
 
+	ws(stage: 'handshake' | 'warmup' | 'full' | 'delta', bytes?: number) {
+		Object.assign(this.activity, { ws: stage, progress: Date.now(), phase: 'connecting', bytes, upload: bytes });
+		this.log(`[gpt.ws] #${this.id} stage=${stage} bytes=${bytes ?? 0}`);
+	}
+
 	images(images: number, imageBytes: number) {
 		Object.assign(this.activity, { images, imageBytes });
 	}
@@ -38,7 +43,7 @@ export class GptProgress {
 		this.warned = false;
 		this.lastFrame = undefined;
 		const upload = encoded ?? bytes;
-		Object.assign(this.activity, { attempt, limit, bytes, upload, phase: 'connecting', progress: Date.now(), retryAt: undefined });
+		Object.assign(this.activity, { ws: undefined, attempt, limit, bytes, upload, phase: 'connecting', progress: Date.now(), retryAt: undefined });
 		this.log(`[gpt.http] #${this.id} attempt=${attempt}/${limit} bytes=${bytes} upload=${upload} encoding=${encoded ? 'zstd' : 'identity'} images=${this.activity.images ?? 0} imageBytes=${this.activity.imageBytes ?? 0}`);
 	}
 

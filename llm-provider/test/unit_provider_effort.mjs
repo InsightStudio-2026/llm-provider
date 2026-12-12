@@ -178,7 +178,7 @@ async function check(label, fn) {
 		failed++;
 	}
 }
-async function request(backend, variant, kind, options, extraMessages) {
+async function request(backend, variant, kind, options, extraMessages, ws = false) {
 	sent = [];
 	const logs = [];
 	let resolutions = 0;
@@ -208,9 +208,9 @@ async function request(backend, variant, kind, options, extraMessages) {
 			{ isCancellationRequested: false, onCancellationRequested: disposable },
 		);
 		assert.equal(resolutions, 1, "resolve exactly once");
-		assert.equal(sent.length, streamMode === 'drop-before' ? 2 : 1, 'unexpected number of POSTs');
-		if (!fixtureEvents) assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
-		return { body: sent[0].body, snapshot: provider.contextUsage.getSnapshot(), parts, logs };
+		assert.equal(sent.length, ws ? 0 : streamMode === 'drop-before' ? 2 : 1, 'unexpected number of POSTs');
+		if (!fixtureEvents && !ws) assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
+		return { body: sent[0]?.body, snapshot: provider.contextUsage.getSnapshot(), parts, logs };
 	} finally {
 		provider.dispose();
 	}
@@ -724,6 +724,150 @@ await check('persistent stream: time bookkeeping items are ignored, real output 
 		assert.equal(empty.parts.filter(p => p instanceof vscode.LanguageModelTextPart || p instanceof vscode.LanguageModelToolCallPart).length, 0);
 		assert.ok(empty.logs.some(s => s.startsWith('responses.empty_output')));
 	} finally { fixtureEvents = undefined; }
+});
+const { GptRoutes } = load('chatgpt_routes');
+const { Continuation } = load('chatgpt_continuation');
+const call = { type: 'function_call', status: 'completed', id: 'fc_1', call_id: 'call_1', name: 'fixture', arguments: '{ "n": 1 }' };
+const result = { type: 'function_call_output', call_id: 'call_1', output: 'result' };
+const completion = { type: 'response.completed', response: { id: 'resp_real', output: [{ type: 'reasoning' }, call], usage: { input_tokens: 123, output_tokens: 45 } } };
+const loop = [
+	{ role: 2, content: [new vscode.LanguageModelToolCallPart('call_1', 'fixture', { n: 1 })] },
+	{ role: 1, content: [new vscode.LanguageModelToolResultPart('call_1', [new vscode.LanguageModelTextPart('result')])] },
+];
+const wsOptions = { modelOptions: { _conversationId: 'private-session' }, tools: [{ name: 'fixture', description: 'fixture', inputSchema: { type: 'object' } }] };
+function mockRoutes(backend, respond, status = 101) {
+	const frames = [], connections = [];
+	const routes = new GptRoutes(backend.gptNetwork, () => {}, (url, headers) => {
+		const socket = {
+			url, headers, readyState: 0, responseStatusCode: status,
+			responseHeaders: { 'x-codex-turn-state': 'fixture-state' },
+			close() { socket.readyState = 3; socket.onclose?.(); },
+			send(raw) {
+				const frame = JSON.parse(raw);
+				frames.push(frame);
+				queueMicrotask(() => respond(frame, msg => socket.onmessage?.({ data: JSON.stringify(msg) }), socket));
+			},
+		};
+		connections.push(socket);
+		queueMicrotask(() => { if (status !== 101) socket.onerror(); else { socket.readyState = 1; socket.onopen(); } });
+		return socket;
+	});
+	return { routes, frames, connections };
+}
+await check('shadow never dials; only verified append-only history qualifies for delta', async () => {
+	const stats = [];
+	const b = createChatGptDescriptor({ log() {}, onUsage: (_u, _a, _t, transfer) => stats.push(transfer) });
+	const mock = mockRoutes(b, () => {});
+	try {
+		fixtureEvents = [completion];
+		const first = await request({ ...b, routes: mock.routes }, astra, 'main-agent', wsOptions);
+		const next = await request({ ...b, routes: mock.routes }, astra, 'main-agent', wsOptions, loop);
+		assert.equal(mock.connections.length, 0);
+		assert.deepEqual(stats.map(s => [s.route, s.eligible]), [['shadow', false], ['shadow', true]]);
+		assert.equal(next.body.previous_response_id, undefined);
+		const plan = new Continuation(first.body), prev = plan.anchor(completion.response);
+		assert.equal(plan.fullBytes('state'), Buffer.byteLength(plan.frame('full', undefined, 'state')));
+		assert.equal(plan.anchor({ ...completion.response, id: 'resp_byok_local' }), undefined);
+		assert.deepEqual(new Continuation(next.body, prev).delta, [result]);
+		for (const changed of [{ instructions: 'changed' }, { tools: [] }, { reasoning: { effort: 'low' } }, { service_tier: 'priority' },
+			{ input: next.body.input.slice(1) }, { input: [...next.body.input, result] },
+			{ input: next.body.input.map(x => x.type === 'function_call' ? { ...x, arguments: '{}' } : x) }]) {
+			assert.equal(new Continuation({ ...next.body, ...changed }, prev).delta, undefined);
+		}
+	} finally { fixtureEvents = undefined; mock.routes.dispose(); b.dispose(); }
+});
+await check('WS prewarm, one generation, tool-only delta, explicit lost anchor → full HTTP with original tools', async () => {
+	const b = createChatGptDescriptor({ log() {} });
+	const mock = mockRoutes(b, (frame, emit) => {
+		if (frame.generate === false) emit({ type: 'response.completed', response: { id: 'resp_warm', output: [] } });
+		else if (frame.previous_response_id === 'resp_real') emit({ type: 'error', error: { code: 'previous_response_not_found' } });
+		else emit(completion);
+	});
+	const backend = { ...b, transport: 'auto', routes: mock.routes };
+	try {
+		const first = await request(backend, astra, 'main-agent', wsOptions, [], true);
+		assert.equal(first.parts.filter(p => p.callId === 'call_1').length, 1);
+		assert.equal(mock.frames.length, 2);
+		assert.equal(mock.frames[0].generate, false);
+		assert.ok(mock.frames[0].input.every(i => i.role === 'developer'));
+		assert.equal(mock.frames[1].previous_response_id, 'resp_warm');
+		assert.equal(mock.frames[1].store, false);
+		assert.equal(mock.frames[1].input.at(-1).role, 'user');
+		const fallback = await request(backend, astra, 'main-agent', wsOptions, loop);
+		assert.equal(mock.connections.length, 1);
+		assert.equal(mock.frames.length, 3);
+		assert.deepEqual(mock.frames[2].input, [result]);
+		assert.equal(mock.frames[2].client_metadata['x-codex-turn-state'], 'fixture-state');
+		assert.equal(fallback.body.previous_response_id, undefined);
+		assert.equal(fallback.body.input.at(-1).call_id, 'call_1');
+		assert.ok(fallback.body.input.some(i => i.role === 'user'));
+		assert.deepEqual(fallback.body.tools, mock.frames[2].tools);
+	} finally { mock.routes.dispose(); b.dispose(); }
+});
+await check('WS Fast continues from done items when the terminal snapshot omits output; delivers text and usage once', async () => {
+	const stats = [];
+	const b = createChatGptDescriptor({ log() {}, onUsage: (u, _a, _t, transfer) => stats.push([u.prompt_tokens, transfer.route]) });
+	const mock = mockRoutes(b, (frame, emit) => {
+		if (!frame.previous_response_id) emit({ type: 'response.output_item.done', item: call });
+		else emit({ type: 'response.output_text.delta', delta: 'complete' });
+		emit({ type: 'response.completed', response: { id: frame.previous_response_id ? 'resp_second' : 'resp_first', usage: { input_tokens: 42 } } });
+	});
+	const backend = { ...b, routes: mock.routes, transport: 'websocket', prewarm: false };
+	const fast = { ...astra, id: astra.id + '-fast', serviceTier: 'priority' };
+	try {
+		await request(backend, fast, 'main-agent', wsOptions, [], true);
+		const done = await request(backend, fast, 'main-agent', wsOptions, loop, true);
+		assert.equal(mock.connections.length, 1);
+		assert.equal(mock.frames[1].previous_response_id, 'resp_first');
+		assert.deepEqual(mock.frames[1].input, [result]);
+		assert.equal(mock.frames[1].service_tier, 'priority');
+		assert.equal(done.parts.filter(p => p.value === 'complete').length, 1);
+		assert.deepEqual(stats, [[42, 'full'], [42, 'delta']]);
+	} finally { mock.routes.dispose(); b.dispose(); }
+});
+await check('unexpected generation during warmup must not trigger another request', async () => {
+	const b = createChatGptDescriptor({ log() {} });
+	const mock = mockRoutes(b, (_, emit) => emit({ type: 'response.output_text.delta', delta: 'unexpected' }));
+	try {
+		await assert.rejects(request({ ...b, routes: mock.routes, transport: 'websocket' }, astra, 'main-agent', wsOptions, [], true), /Unexpected output/);
+		assert.equal(mock.frames.length, 1);
+		assert.equal(sent.length, 0);
+	} finally { mock.routes.dispose(); b.dispose(); }
+});
+await check('WS rejects upgrades safely, never repeats an ambiguous or partially delivered generation', async () => {
+	for (const mode of ['426', 'ambiguous', 'partial']) {
+		const b = createChatGptDescriptor({ log() {} });
+		const mock = mockRoutes(b, (_, emit, socket) => {
+			if (mode === 'partial') emit({ type: 'response.output_text.delta', delta: 'partial' });
+			socket.close();
+		}, mode === '426' ? 426 : 101);
+		const backend = { ...b, routes: mock.routes, transport: 'websocket', prewarm: false };
+		try {
+			if (mode === '426') {
+				await request(backend, astra, 'main-agent', wsOptions);
+				await request(backend, astra, 'main-agent', wsOptions);
+				assert.equal(mock.connections.length, 1);
+				assert.equal(mock.frames.length, 0);
+			} else {
+				await assert.rejects(request(backend, astra, 'main-agent', wsOptions, [], true), /generation state unknown/);
+				assert.equal(sent.length, 0); assert.equal(mock.frames.length, 1);
+			}
+		} finally { mock.routes.dispose(); b.dispose(); }
+	}
+});
+await check('panel stop sends response.interrupt for the active upstream generation only', async () => {
+	let stop;
+	const b = createChatGptDescriptor({ log() {}, onActivity: (_a, _b, cancel) => { stop = cancel; } });
+	const mock = mockRoutes(b, (frame, emit) => {
+		if (frame.type !== 'response.create') return;
+		emit({ type: 'response.created', response: { id: 'resp_inflight' } });
+		stop();
+	});
+	try {
+		await assert.rejects(request({ ...b, routes: mock.routes, transport: 'websocket', prewarm: false }, astra, 'main-agent', wsOptions, [], true), { name: 'AbortError' });
+		assert.deepEqual(mock.frames[1], { type: 'response.interrupt', response_id: 'resp_inflight', mode: 'discard_partial_items' });
+		assert.equal(mock.connections[0].readyState, 3); assert.equal(sent.length, 0);
+	} finally { mock.routes.dispose(); b.dispose(); }
 });
 gpt.dispose();
 console.log(`\n=== Provider effort: ${passed} passed, ${failed} failed (mock network/auth only) ===`);

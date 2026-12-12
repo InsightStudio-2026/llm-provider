@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import type { Transfer } from './chatgpt_continuation';
 
 const WINDOW = 30 * 60_000;
 const HEARTBEAT_EXPIRY = 20_000;
@@ -8,6 +9,7 @@ export const STALL_MS = 90_000;
 export type Phase = 'connecting' | 'waiting' | 'streaming' | 'offline' | 'backoff';
 export interface Activity {
 	phase: Phase; since: number; progress: number; id?: string;
+	ws?: 'handshake' | 'warmup' | 'full' | 'delta';
 	attempt?: number; limit?: number; reason?: string; retryAt?: number;
 	bytes?: number; upload?: number; images?: number; imageBytes?: number;
 }
@@ -15,35 +17,49 @@ const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 function snapshotActivity(a: Activity): Activity {
 	const { phase, since, progress, id, attempt, limit, reason, retryAt, bytes, upload, images, imageBytes } = a;
 	return { phase, since, progress, id: typeof id === 'string' && requestId.test(id) ? id : undefined,
+		ws: a.ws && ['handshake', 'warmup', 'full', 'delta'].includes(a.ws) ? a.ws : undefined,
 		attempt: count(attempt) ? attempt : undefined, limit: count(limit) ? limit : undefined,
 		reason: typeof reason === 'string' && /^[A-Z][A-Z0-9_]{1,39}$/.test(reason) ? reason : undefined,
 		retryAt: count(retryAt) ? retryAt : undefined, bytes: count(bytes) ? bytes : undefined,
 		upload: count(upload) ? upload : undefined, images: count(images) ? images : undefined,
 		imageBytes: count(imageBytes) ? imageBytes : undefined };
 }
-export interface Sample { at: number; input: number; output: number; cached?: number; tool: boolean }
+export interface Sample { at: number; input: number; output: number; cached?: number; tool: boolean; transfer?: Transfer }
 interface Snapshot { at: number; samples: Sample[]; active: Activity[] }
 
 export function summarize(samples: Sample[]) {
 	let input = 0, output = 0, known = 0, knownInput = 0, cached = 0, toolInput = 0, toolHits = 0;
 	let latest: Sample | undefined;
+	let candidates = 0, eligible = 0, baseline = 0, estimate = 0, shadow = 0, full = 0, delta = 0, fallback = 0;
 	for (const row of samples) {
 		if (!latest || latest.at <= row.at) { latest = row; }
 		input += row.input;
 		output += row.output;
+		const t = row.transfer;
+		if (t?.route === 'shadow') {
+			shadow++;
+			baseline += t.bytes;
+			estimate += t.estimate;
+			if (row.tool) { candidates++; if (t.eligible) { eligible++; } }
+		} else if (t?.route === 'full') { full++; }
+		else if (t?.route === 'delta') { delta++; }
+		else if (t?.route === 'fallback') { fallback++; }
 		if (row.cached === undefined) { continue; }
 		known++;
 		knownInput += row.input;
 		cached += row.cached;
 		if (row.tool) { toolInput += row.input; toolHits += row.cached; }
 	}
-	return { requests: samples.length, input, output, known, knownInput, cached, toolInput, toolHits, latest };
+	return { requests: samples.length, input, output, known, knownInput, cached, toolInput, toolHits, latest,
+		candidates, eligible, baseline, estimate, shadow, full, delta, fallback };
 }
 
 const count = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
 function validSample(s: Sample): boolean {
 	return !!s && count(s.at) && count(s.input) && count(s.output) && typeof s.tool === 'boolean'
-		&& (s.cached === undefined || (count(s.cached) && s.cached <= s.input));
+		&& (s.cached === undefined || (count(s.cached) && s.cached <= s.input))
+		&& (s.transfer === undefined || (!!s.transfer && ['shadow', 'full', 'delta', 'fallback'].includes(s.transfer.route)
+			&& typeof s.transfer.eligible === 'boolean' && count(s.transfer.bytes) && count(s.transfer.estimate)));
 }
 
 /** Each host publishes only its own rows. A new writer id on reload leaves completed
@@ -93,7 +109,9 @@ export class GptWindow {
 	record(sample: Sample) {
 		if (!validSample(sample)) { return; }
 		const { at, input, output, cached, tool } = sample;
-		this.samples.push({ at, input, output, cached, tool });
+		const t = sample.transfer;
+		const transfer = t && { route: t.route, eligible: t.eligible, bytes: t.bytes, estimate: t.estimate };
+		this.samples.push({ at, input, output, cached, tool, transfer });
 		void this.publish();
 	}
 

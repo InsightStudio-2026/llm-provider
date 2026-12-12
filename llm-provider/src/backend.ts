@@ -26,6 +26,8 @@ import * as vscode from "vscode";
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { conversationCacheKey, PrefixDiagnostics } from "./chatgpt_cache";
 import { GptProgress } from './chatgpt_progress';
+import { GptRoutes } from './chatgpt_routes';
+import type { Transfer, TransportMode } from './chatgpt_continuation';
 import { CODEX_RESPONSES, GptNetwork } from './chatgpt_http';
 import type { Activity } from './chatgpt_window';
 import type { ModelBillingFacts } from "./model_description";
@@ -151,7 +153,10 @@ export interface BackendDescriptor {
 	streamIdleTimeout?(variant: CatalogEntry): number;
 	createChatNormalizer?(): { normalize(chunk: Record<string, unknown>): Record<string, unknown>; finish(): Record<string, unknown> };
 	recordEstimatedUsage?(variant: CatalogEntry, auth: AuthMaterial, inputTokens: number, outputText: string, reasoning: string): void;
-	recordUsage?(variant: CatalogEntry, auth: AuthMaterial, usage: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }, toolContinuation?: boolean): void;
+	recordUsage?(variant: CatalogEntry, auth: AuthMaterial, usage: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }, toolContinuation?: boolean, transfer?: Transfer): void;
+	readonly routes?: GptRoutes;
+	readonly transport?: TransportMode;
+	readonly prewarm?: boolean;
 	startProgress?(auth: AuthMaterial, cancel: () => void): GptProgress;
 	readonly gptNetwork?: GptNetwork;
 	readonly compressRequests?: boolean;
@@ -774,7 +779,7 @@ export interface CreateChatGptDescriptorOptions {
 		prompt_tokens?: number;
 		completion_tokens?: number;
 		prompt_cache_hit_tokens?: number;
-	}, account: string, tool: boolean) => void;
+	}, account: string, tool: boolean, transfer?: Transfer) => void;
 	readonly onActivity?: (account: string, activity: Activity, cancel: () => void) => (() => void) | undefined;
 }
 
@@ -790,6 +795,7 @@ export function createChatGptDescriptor(
 ): BackendDescriptor {
 	const diagnostics = new PrefixDiagnostics();
 	const network = new GptNetwork();
+	const routes = new GptRoutes(network, opts.log);
 	const auth = new ChatGptAuthManager({
 		authPath: () => chatgptAuthPath(),
 		autoRefresh: () => chatgptConfig().get<boolean>("autoRefreshToken", true),
@@ -899,7 +905,7 @@ export function createChatGptDescriptor(
 			if (skillFailureStreak.size > 32) { skillFailureStreak.delete(skillFailureStreak.keys().next().value!); }
 		},
 		secretStorageKey: null,
-		dispose: () => { network.dispose(); clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },
+		dispose: () => { routes.dispose(); network.dispose(); clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },
 		displayName: "ChatGPT Provider",
 		logPrefix: "[chatgpt] ",
 
@@ -1150,13 +1156,18 @@ export function createChatGptDescriptor(
 			}
 		},
 
-		gptNetwork: network,
+		gptNetwork: network, routes,
+		get transport(): TransportMode {
+			const mode = chatgptConfig().get<string>('transport', 'shadow');
+			return mode === 'http' || mode === 'websocket' || mode === 'auto' ? mode : 'shadow';
+		},
+		get prewarm() { return chatgptConfig().get<boolean>('prewarm', true); },
 		get compressRequests() { return chatgptConfig().get<boolean>('compressRequests', true); },
 		startProgress(auth, cancel) {
 			return new GptProgress(opts.log, activity => opts.onActivity?.(auth.accountId ?? '', activity, cancel));
 		},
-		recordUsage(_variant, auth, usage, tool = false): void {
-			opts.onUsage?.(usage, auth.accountId ?? '', tool);
+		recordUsage(_variant, auth, usage, tool = false, transfer): void {
+			opts.onUsage?.(usage, auth.accountId ?? '', tool, transfer);
 		},
 	};
 }
