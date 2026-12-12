@@ -2468,6 +2468,35 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 		}
 	});
 
+	it('shows upload and retry diagnostics and targets only the selected transfer across windows', async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpt-stop-'));
+		const owner = new GptWindow(root, 'same');
+		const peer = new GptWindow(root, 'same');
+		const other = new GptWindow(root, 'other');
+		const cancel = vi.fn(), unrelated = vi.fn();
+		const request = new GptProgress(() => {}, a => owner.track(a, cancel));
+		const second = new GptProgress(() => {}, a => owner.track(a, unrelated));
+		try {
+			request.images(2, 500000);
+			request.attempt(1, 3, 900000, 560000);
+			request.retry(2, 'ECONNRESET', 2000);
+			request.offline();
+			await owner.publish();
+			await peer.poll(); await other.poll();
+			const active = peer.read().active.find(a => a.phase === 'offline')!;
+			expect(active).toMatchObject({ attempt: 2, reason: 'ECONNRESET', images: 2, imageBytes: 500000, upload: 560000 });
+			expect(await other.cancel(active.id!)).toBe(false);
+			expect(await peer.cancel('../bad-id')).toBe(false);
+			expect(await peer.cancel(active.id!)).toBe(true);
+			await owner.poll(); await owner.poll();
+			expect(cancel).toHaveBeenCalledTimes(1);
+			expect(unrelated).not.toHaveBeenCalled();
+		} finally {
+			request.finish('cancelled'); second.finish('completed'); await owner.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it('expires stale peer activity before completed usage and never persists account or routing values', async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpt-peers-'));
 		const now = Date.now();

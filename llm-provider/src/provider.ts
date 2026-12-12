@@ -21,6 +21,7 @@ import {
 } from "./backend";
 import type { BackendDescriptor, HeadersRequestContext } from "./backend";
 import type { GptProgress } from './chatgpt_progress';
+import { CODEX_RESPONSES, GptHttpRequest } from './chatgpt_http';
 import { wellFormedJsonStringify } from "./well_formed";
 import { fetchWithRetry } from "./transport";
 import { readSseLines } from "./sse";
@@ -249,6 +250,8 @@ class StreamContext {
 	conversationId: string | undefined;
 	requestHeaders: HeadersRequestContext = {};
 	progress?: GptProgress;
+	transportInterrupted = false;
+	bufferedOutput = false;
 	/** Whether we've already shown the "💭 Thinking..." text fallback this turn. */
 	hasShownThinkingHint = false;
 }
@@ -1375,14 +1378,15 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		progress: Progress<LanguageModelResponsePart>,
 		token: CancellationToken
 	): Promise<void> {
-		return this.activeRequests.run(token, token => this.performChatResponse(model, messages, options, progress, token));
+		return this.activeRequests.run(token, (token, cancel) => this.performChatResponse(model, messages, options, progress, token, cancel));
 	}
 	private async performChatResponse(
 		model: LanguageModelChatInformation,
 		messages: readonly LanguageModelChatRequestMessage[],
 		options: ProvideLanguageModelChatResponseOptions,
 		progress: Progress<LanguageModelResponsePart>,
-		token: CancellationToken
+		token: CancellationToken,
+		cancel: () => void,
 	): Promise<void> {
 		// Per-call state — replaces the old instance-field-as-scratchpad
 		// approach so concurrent provideLanguageModelChatResponse invocations
@@ -1407,6 +1411,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		let requestBody: Record<string, unknown> | undefined;
 		let cancelSub: vscode.Disposable | undefined;
 		let failed = false;
+		let imageBytes = 0, sentImages = 0;
 		// Capture-progress wraps the host progress so that we can both:
 		//   (a) catch errors from progress.report (host-side issues), and
 		//   (b) accumulate emitted text / tool calls into the per-turn ctx
@@ -1564,8 +1569,9 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
                     this.log("request.sent_images", {
                         count: sentImageUrls.length,
                         totalChars: sentImageUrls.reduce((n, u) => n + u.length, 0),
-                        firstPrefix: sentImageUrls[0].slice(0, 30),
                     });
+                    sentImages = sentImageUrls.length;
+                    imageBytes = sentImageUrls.reduce((n, url) => n + Buffer.byteLength(url), 0);
                 } else if (this.countImageParts(messages) > 0) {
                     this.log("request.sent_images", {
                         error: "host delivered image parts but converted messages carry none",
@@ -1796,7 +1802,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			const toolContinuation = !!messages.at(-1)?.content?.some(isToolResultPart);
 			ctx.requestHeaders = { conversationId: ctx.conversationId, isNewTurn: isNewTurnHistory(messages) };
 			if (token.isCancellationRequested) { throw new DOMException('Aborted', 'AbortError'); }
-			ctx.progress = this.backend.startProgress?.(auth);
+			ctx.progress = this.backend.startProgress?.(auth, cancel);
+			ctx.progress?.images(sentImages, imageBytes);
 			cancelSub = token.onCancellationRequested(() => {
 				abort.abort();
 				ctx.progress?.finish(this._disposed ? 'shutdown' : 'cancelled');
@@ -1812,14 +1819,20 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			ctx.startedAt = Date.now();
 			let requestAuth = auth;
 			const headers = this.backend.buildHeaders(auth, this.userAgent, ctx.requestHeaders);
+			let currentHeaders = headers;
 			ctx.progress?.sent(headers, toolContinuation);
-			const init: RequestInit = {
-				method: "POST", headers, body: wellFormedJsonStringify(finalBody), signal: abort.signal,
-			};
+			const json = wellFormedJsonStringify(finalBody);
+			const init: RequestInit = { method: 'POST', headers, body: json, signal: abort.signal };
+			const http = ctx.progress && this.backend.gptNetwork && endpoint === CODEX_RESPONSES && protocol === 'responses'
+				? new GptHttpRequest(this.backend.gptNetwork, json, abort.signal, ctx.progress, !!this.backend.compressRequests, CONNECT_TIMEOUT_MS)
+				: undefined;
 			const log = (msg: string, data?: unknown) => this.log(msg, data);
-			let response = this.backend.sendChatRequest && protocol === "chat-completions"
+			const send = (currentHeaders: Record<string, string>) => http
+				? http.send(currentHeaders)
+				: fetchWithRetry(endpoint, { ...init, headers: currentHeaders }, abort.signal, log, 3, CONNECT_TIMEOUT_MS, 1000, REQUEST_RETRY_POLICY);
+			let response = this.backend.sendChatRequest && protocol === 'chat-completions'
 				? await this.backend.sendChatRequest(endpoint, init, abort.signal, log, variant)
-				: await fetchWithRetry(endpoint, init, abort.signal, log, 3, CONNECT_TIMEOUT_MS, 1000, REQUEST_RETRY_POLICY);
+				: await send(headers);
 
 			if (response.status === 401 && this.backend.onAuthFailure) {
 				const recovered = await this.backend.onAuthFailure();
@@ -1831,61 +1844,80 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 					}
 					this.log("auth.401_retry", {});
 					requestAuth = recovered;
-					const retryHeaders = this.backend.buildHeaders(recovered, this.userAgent, ctx.requestHeaders);
-					ctx.progress?.sent(retryHeaders, toolContinuation);
-					response = await fetchWithRetry(endpoint, { ...init, headers: retryHeaders }, abort.signal, log,
-						3, CONNECT_TIMEOUT_MS, 1000, REQUEST_RETRY_POLICY);
+					currentHeaders = this.backend.buildHeaders(recovered, this.userAgent, ctx.requestHeaders);
+					ctx.progress?.sent(currentHeaders, toolContinuation);
+					response = await send(currentHeaders);
 				}
 			}
-			if (!response.ok) {
-				const errorText = await response.text();
-				const errorMsg = this.backend.formatError(response.status, response.statusText, errorText);
-				this.log("api.error", { status: response.status, body: errorText.slice(0, 400) });
-				this.backend.notifyApiError(response.status, errorMsg);
-				// Semantic mapping (F-6): status → LanguageModelError category
-				// so the host can drive recovery UX (re-pick a vanished model,
-				// surface quota vs auth distinctly).
-				const status = response.status;
-				if (status === 404 || status === 410) {
-					throw vscode.LanguageModelError.NotFound(errorMsg);
+			const consume = async (response: Response): Promise<DSUsage | undefined> => {
+				if (!response.ok) {
+					const errorText = await response.text();
+					const errorMsg = this.backend.formatError(response.status, response.statusText, errorText);
+					this.log("api.error", { status: response.status, body: errorText.slice(0, 400) });
+					this.backend.notifyApiError(response.status, errorMsg);
+					// Semantic mapping (F-6): status → LanguageModelError category
+					// so the host can drive recovery UX (re-pick a vanished model,
+					// surface quota vs auth distinctly).
+					const status = response.status;
+					if (status === 404 || status === 410) {
+						throw vscode.LanguageModelError.NotFound(errorMsg);
+					}
+					if (status === 401 || status === 403) {
+						throw vscode.LanguageModelError.NoPermissions(errorMsg);
+					}
+					if (status === 402 || status === 429) {
+						throw vscode.LanguageModelError.Blocked(errorMsg);
+					}
+					throw new Error(errorMsg);
 				}
-				if (status === 401 || status === 403) {
-					throw vscode.LanguageModelError.NoPermissions(errorMsg);
-				}
-				if (status === 402 || status === 429) {
-					throw vscode.LanguageModelError.Blocked(errorMsg);
-				}
-				throw new Error(errorMsg);
-			}
 
-			if (!response.body) {
-				throw new Error(`No response body from the ${this.backend.errorLabel} API`);
-			}
-			ctx.progress?.headers();
-			this.backend.noteResponseHeaders?.(response.headers, ctx.requestHeaders, ctx.progress);
-			// F-7 liveness indicator: backends that don't surface reasoning
-			// (GPT's planning narration stays hidden by design) would
-			// otherwise leave the UI silent for the entire reasoning phase
-			// — seconds to tens of seconds at high effort. One fixed-text
-			// thinking part at stream start shows progress WITHOUT
-			// forwarding any narration content, respecting the original
-			// design intent. Thinking-only: fast non-thinking replies get
-			// no empty block. Hosts without the proposed part skip silently.
-			if (!this.backend.surfaceThinkingParts && effectiveThinking) {
-				const ThinkingCtor = vscode.LanguageModelThinkingPart;
-				if (typeof ThinkingCtor === "function") {
-					try {
-						ctx.activeThinkingId ??= `thinking_${Date.now()}_${++ctx.thinkingSeq}`;
-						progress.report(new ThinkingCtor("Thinking…", ctx.activeThinkingId));
-					} catch {
-						/* host rejected the part; silence is acceptable */
+				if (!response.body) {
+					throw new Error(`No response body from the ${this.backend.errorLabel} API`);
+				}
+				ctx.progress?.headers();
+				this.backend.noteResponseHeaders?.(response.headers, ctx.requestHeaders, ctx.progress);
+				// F-7 liveness indicator: backends that don't surface reasoning
+				// (GPT's planning narration stays hidden by design) would
+				// otherwise leave the UI silent for the entire reasoning phase
+				// — seconds to tens of seconds at high effort. One fixed-text
+				// thinking part at stream start shows progress WITHOUT
+				// forwarding any narration content, respecting the original
+				// design intent. Thinking-only: fast non-thinking replies get
+				// no empty block. Hosts without the proposed part skip silently.
+				if (!this.backend.surfaceThinkingParts && effectiveThinking && !ctx.hasShownThinkingHint) {
+					const ThinkingCtor = vscode.LanguageModelThinkingPart;
+					if (typeof ThinkingCtor === "function") {
+						try {
+							ctx.activeThinkingId ??= `thinking_${Date.now()}_${++ctx.thinkingSeq}`;
+							progress.report(new ThinkingCtor("Thinking…", ctx.activeThinkingId));
+							ctx.hasShownThinkingHint = true;
+						} catch {
+							/* host rejected the part; silence is acceptable */
+						}
 					}
 				}
+				return protocol === 'responses'
+					? this.processResponsesStream(ctx, response.body, captureProgress, token, streamIdleTimeoutMs)
+					: this.processStreamingResponse(ctx, response.body, captureProgress, token, streamIdleTimeoutMs);
+			};
+			let usage: DSUsage | undefined;
+			while (true) {
+				try {
+					usage = await consume(response);
+					break;
+				} catch (error) {
+					// Retry only a broken transport before any output, never a model/tool error.
+					if (!http || !response.ok || !ctx.transportInterrupted) { throw error; }
+					const hasOutput = ctx.firstDeltaAt || ctx.emittedToolCalls.length || ctx.reasoning || ctx.emittedText || ctx.bufferedOutput;
+					if (!await http.retryNetwork(error, !hasOutput)) { throw error; }
+					const nextHeaders = { ...currentHeaders };
+					const state = ctx.requestHeaders.readTurnState?.();
+					if (state) { nextHeaders['x-codex-turn-state'] = state; }
+					ctx.progress?.sent(nextHeaders, toolContinuation);
+					response = await send(nextHeaders);
+				}
 			}
-			const usage =
-				protocol === "responses"
-					? await this.processResponsesStream(ctx, response.body, captureProgress, token, streamIdleTimeoutMs)
-					: await this.processStreamingResponse(ctx, response.body, captureProgress, token, streamIdleTimeoutMs);
+			abort.signal.throwIfAborted();
 			if ((auth.configurationId !== undefined && auth.configurationId !== this.backend.configurationId) || ctx.reasoningEpoch !== this._reasoningEpoch) {
 				return; // The old conversation may finish, but cannot overwrite the new account/channel's usage.
 			}
@@ -2330,7 +2362,11 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		};
 
 		try {
-			for await (const line of readSseLines(responseBody, token, idleTimeoutMs)) {
+			ctx.transportInterrupted = false;
+			for await (const line of readSseLines(responseBody, token, idleTimeoutMs, () => {
+				ctx.transportInterrupted = true;
+				ctx.bufferedOutput = !!(partSnapshots.length || messageSnapshots.length || argBuffers.size);
+			})) {
 				ctx.progress?.frame();
 				const parsed = parseResponsesEventLine(line);
 					if (!parsed) { continue; }

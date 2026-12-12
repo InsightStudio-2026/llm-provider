@@ -496,6 +496,7 @@
       "type": "boolean",
       "default": true
     },
+    "llmProvider.chatgpt.compressRequests": { "type": "boolean", "default": true },
     "llmProvider.chatgpt.usePromptCacheKey": { "type": "boolean", "default": true },
     "llmProvider.chatgpt.diagnoseCachePrefix": { "type": "boolean", "default": false },
     "llmProvider.chatgpt.autoRefreshToken": {

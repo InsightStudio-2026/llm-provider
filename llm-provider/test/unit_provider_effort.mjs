@@ -48,8 +48,21 @@ const skillCases = [
 	["unrelated", { skill: "fixture-skill", server: "", uri: "" }],
 ];
 async function mockFetch(url, init) {
-	const body = JSON.parse(init.body);
+	if (init.method === 'HEAD') {
+		assert.equal(init.body, undefined);
+		assert.equal(init.headers, undefined);
+		return new Response(null, { status: 405 });
+	}
+	const body = JSON.parse(init.headers['Content-Encoding'] === 'zstd' ? require('node:zlib').zstdDecompressSync(init.body).toString() : init.body);
 	sent.push({ url, body, headers: init.headers, signal: init.signal });
+	if (streamMode.startsWith('drop-') && sent.length === 1) {
+		const delta = { type: 'response.output_text.delta', delta: 'partial' };
+		const event = streamMode === 'drop-before' ? { type: 'response.created' } : delta;
+		return new Response(new ReadableStream({
+			start(c) { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); },
+			pull(c) { c.error(new TypeError('terminated', { cause: { code: 'ECONNRESET' } })); },
+		}), { headers: { 'x-codex-turn-state': 'same-turn' } });
+	}
 	if (streamMode === 'pending-body') return new Response(new ReadableStream({}));
 	let sse = url.endsWith("/responses")
 		? 'data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
@@ -171,6 +184,8 @@ async function request(backend, variant, kind, options, extraMessages) {
 	let resolutions = 0;
 	const descriptor = {
 		...backend,
+		// The test owns this backend across multiple temporary providers.
+		dispose: undefined,
 		features: { ...backend.features, balance: false },
 		findVariant: async () => variant,
 		resolveReasoningEffort: (...args) => { resolutions++; return backend.resolveReasoningEffort(...args); },
@@ -193,7 +208,7 @@ async function request(backend, variant, kind, options, extraMessages) {
 			{ isCancellationRequested: false, onCancellationRequested: disposable },
 		);
 		assert.equal(resolutions, 1, "resolve exactly once");
-		assert.equal(sent.length, 1, "one mocked request");
+		assert.equal(sent.length, streamMode === 'drop-before' ? 2 : 1, 'unexpected number of POSTs');
 		if (!fixtureEvents) assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
 		return { body: sent[0].body, snapshot: provider.contextUsage.getSnapshot(), parts, logs };
 	} finally {
@@ -474,6 +489,32 @@ await check("GPT summary headings glued inside one segment are split into paragr
 		);
 	} finally { streamMode = "normal"; }
 });
+await check('GPT retries a reset before output with the original body and routing state, never after text', async () => {
+	const options = { modelOptions: { _conversationId: 'retry-test' } };
+	try {
+		streamMode = 'drop-before';
+		await request(gpt, astra, 'main-agent', options);
+		assert.deepEqual(sent[1].body, sent[0].body);
+		assert.equal(sent[1].headers['x-codex-turn-state'], 'same-turn');
+		streamMode = 'drop-after';
+		await assert.rejects(request(gpt, astra, 'main-agent', options), /terminated/);
+		assert.equal(sent.length, 1);
+	} finally { streamMode = 'normal'; }
+});
+await check('GPT panel cancellation interrupts a stalled response even with no parent cancellation event', async () => {
+	let stop;
+	const backend = createChatGptDescriptor({ log() {}, onActivity: (_account, _activity, cancel) => { stop = cancel; } });
+	streamMode = 'pending-body';
+	try {
+		const pending = request(backend, astra, 'main-agent', {});
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(sent.length, 1);
+		stop();
+		await assert.rejects(pending, { name: 'AbortError' });
+		assert.equal(sent[0].signal.aborted, true);
+		assert.equal(sent.length, 1);
+	} finally { streamMode = 'normal'; backend.dispose(); }
+});
 await check('GPT shutdown aborts the actual transport after headers without retrying', async () => {
 	const logs = [];
 	const backend = createChatGptDescriptor({ log: line => logs.push(line) });
@@ -684,5 +725,6 @@ await check('persistent stream: time bookkeeping items are ignored, real output 
 		assert.ok(empty.logs.some(s => s.startsWith('responses.empty_output')));
 	} finally { fixtureEvents = undefined; }
 });
+gpt.dispose();
 console.log(`\n=== Provider effort: ${passed} passed, ${failed} failed (mock network/auth only) ===`);
 if (failed > 0) { process.exitCode = 1; }

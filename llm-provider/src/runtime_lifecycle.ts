@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 export class ActiveRequests {
 	private closed = false;
 	private readonly active = new Map<Promise<unknown>, () => void>();
-	run<T>(parent: vscode.CancellationToken, work: (token: vscode.CancellationToken) => Promise<T>): Promise<T> {
+	run<T>(parent: vscode.CancellationToken, work: (token: vscode.CancellationToken, cancel: () => void) => Promise<T>): Promise<T> {
 		if (this.closed || parent.isCancellationRequested) {
 			return Promise.reject(new DOMException("Aborted", "AbortError"));
 		}
@@ -27,7 +27,7 @@ export class ActiveRequests {
 				if (cancelled) {
 					throw new DOMException("Aborted", "AbortError");
 				}
-				return work(token);
+				return work(token, cancel);
 			})
 			.finally(() => {
 				subscription.dispose();

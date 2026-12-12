@@ -21,7 +21,7 @@ import {
 	installModelStatusBar,
 	type StatusSourceId,
 } from "./model_status_bar";
-import { ChatGptStatusTracker, REFRESH_CHATGPT_USAGE_COMMAND } from "./chatgpt_usage";
+import { ChatGptStatusTracker, REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST } from "./chatgpt_usage";
 import { registerSpeedButtons } from "./chatgpt_speed";
 
 const SECRET_KEY = "deepseekv4.apiKey";
@@ -110,6 +110,7 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand(SELECT_TAB_COMMAND, (tab: StatusSourceId) => modelStatusBar.selectTab(tab, true)),
 		vscode.commands.registerCommand(PICK_TAB_COMMAND, () => modelStatusBar.pickTab()),
 		vscode.commands.registerCommand(REFRESH_CHATGPT_USAGE_COMMAND, () => chatgptStatus.refresh()),
+		vscode.commands.registerCommand(STOP_GPT_REQUEST, id => chatgptStatus.cancelRequest(id)),
 	);
 	registerShutdown(context, shutdownVisionTests);
 	const vision = registerVisionPlugin(context);
@@ -139,7 +140,7 @@ export function activate(context: vscode.ExtensionContext) {
 	if (vscode.workspace.getConfiguration("llmProvider.chatgpt").get<boolean>("enabled", true)) {
 		const gpt = createChatGptDescriptor({
 			log: (m) => outputChannel.appendLine(m),
-			onActivity: (account, activity) => chatgptStatus.startActivity(account, activity),
+			onActivity: (account, activity, cancel) => chatgptStatus.startActivity(account, activity, cancel),
 			onUsage: (u, account, tool) => chatgptStatus.recordTurnUsage(
 				u.prompt_tokens ?? 0, u.completion_tokens ?? 0, u.prompt_cache_hit_tokens, tool, account,
 			),

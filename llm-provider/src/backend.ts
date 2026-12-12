@@ -26,6 +26,7 @@ import * as vscode from "vscode";
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
 import { conversationCacheKey, PrefixDiagnostics } from "./chatgpt_cache";
 import { GptProgress } from './chatgpt_progress';
+import { CODEX_RESPONSES, GptNetwork } from './chatgpt_http';
 import type { Activity } from './chatgpt_window';
 import type { ModelBillingFacts } from "./model_description";
 import { applyChatGptRequestBodyHooks, applyPersistentMode } from "./responses";
@@ -132,6 +133,7 @@ export interface HeadersRequestContext {
 	readonly isNewTurn?: boolean;
 	/** Bound to the exact account and turn that sent this request. */
 	acceptTurnState?: (state: string) => void;
+	readTurnState?: () => string | undefined;
 }
 
 export interface EffortRequestContext {
@@ -150,7 +152,9 @@ export interface BackendDescriptor {
 	createChatNormalizer?(): { normalize(chunk: Record<string, unknown>): Record<string, unknown>; finish(): Record<string, unknown> };
 	recordEstimatedUsage?(variant: CatalogEntry, auth: AuthMaterial, inputTokens: number, outputText: string, reasoning: string): void;
 	recordUsage?(variant: CatalogEntry, auth: AuthMaterial, usage: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }, toolContinuation?: boolean): void;
-	startProgress?(auth: AuthMaterial): GptProgress;
+	startProgress?(auth: AuthMaterial, cancel: () => void): GptProgress;
+	readonly gptNetwork?: GptNetwork;
+	readonly compressRequests?: boolean;
 	/** Leave unreported Responses cache counts unknown in host usage. */
 	readonly preserveUnknownResponsesCacheUsage?: boolean;
 	readonly nonThinkingOutputLimit?: number;
@@ -728,7 +732,7 @@ export function createDeepSeekDescriptor(secrets: vscode.SecretStorage): Backend
 // ---------------------------------------------------------------------------
 
 /** ChatGPT backend: fixed subscription endpoint (probe-frozen, §2.1). */
-const CHATGPT_RESPONSES_ENDPOINT = "https://chatgpt.com/backend-api/codex/responses";
+const CHATGPT_RESPONSES_ENDPOINT = CODEX_RESPONSES;
 
 /** Default originator header (codex-rs default; low-profile principle). */
 const DEFAULT_ORIGINATOR = "codex_cli_rs";
@@ -771,7 +775,7 @@ export interface CreateChatGptDescriptorOptions {
 		completion_tokens?: number;
 		prompt_cache_hit_tokens?: number;
 	}, account: string, tool: boolean) => void;
-	readonly onActivity?: (account: string, activity: Activity) => (() => void) | undefined;
+	readonly onActivity?: (account: string, activity: Activity, cancel: () => void) => (() => void) | undefined;
 }
 
 /**
@@ -785,6 +789,7 @@ export function createChatGptDescriptor(
 	opts: CreateChatGptDescriptorOptions,
 ): BackendDescriptor {
 	const diagnostics = new PrefixDiagnostics();
+	const network = new GptNetwork();
 	const auth = new ChatGptAuthManager({
 		authPath: () => chatgptAuthPath(),
 		autoRefresh: () => chatgptConfig().get<boolean>("autoRefreshToken", true),
@@ -894,7 +899,7 @@ export function createChatGptDescriptor(
 			if (skillFailureStreak.size > 32) { skillFailureStreak.delete(skillFailureStreak.keys().next().value!); }
 		},
 		secretStorageKey: null,
-		dispose: () => { clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },
+		dispose: () => { network.dispose(); clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },
 		displayName: "ChatGPT Provider",
 		logPrefix: "[chatgpt] ",
 
@@ -962,7 +967,7 @@ export function createChatGptDescriptor(
 			// header". Same value as the body's prompt_cache_key. The sticky
 			// turn token pins the turn's requests to one cache-holding machine.
 			const key = conversationCacheKey(request?.conversationId);
-			if (request) { request.acceptTurnState = undefined; }
+			if (request) { request.acceptTurnState = undefined; request.readTurnState = undefined; }
 			if (!chatgptConfig().get<boolean>("usePromptCacheKey", true)) {
 				turnStateByConversation.clear();
 			} else if (key && request) {
@@ -975,6 +980,7 @@ export function createChatGptDescriptor(
 				if (turnStateByConversation.size > 32) { turnStateByConversation.delete(turnStateByConversation.keys().next().value!); }
 				if (cell.token) { headers["x-codex-turn-state"] = cell.token; }
 				request.acceptTurnState = value => { cell.token ??= value; };
+				request.readTurnState = () => cell.token;
 			}
 			return headers;
 		},
@@ -1144,8 +1150,10 @@ export function createChatGptDescriptor(
 			}
 		},
 
-		startProgress(auth) {
-			return new GptProgress(opts.log, activity => opts.onActivity?.(auth.accountId ?? '', activity));
+		gptNetwork: network,
+		get compressRequests() { return chatgptConfig().get<boolean>('compressRequests', true); },
+		startProgress(auth, cancel) {
+			return new GptProgress(opts.log, activity => opts.onActivity?.(auth.accountId ?? '', activity, cancel));
 		},
 		recordUsage(_variant, auth, usage, tool = false): void {
 			opts.onUsage?.(usage, auth.accountId ?? '', tool);

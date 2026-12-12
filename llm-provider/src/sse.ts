@@ -4,7 +4,8 @@ import type { CancellationToken } from "vscode";
 export async function* readSseLines(
 	body: ReadableStream<Uint8Array>,
 	token: CancellationToken,
-	idleTimeoutMs = 300_000
+	idleTimeoutMs = 300_000,
+	onReadFailure?: () => void,
 ): AsyncGenerator<string> {
 	const reader = body.getReader();
 	let cancelled = token.isCancellationRequested;
@@ -27,6 +28,9 @@ export async function* readSseLines(
 			let result: Awaited<ReturnType<typeof reader.read>>;
 			try {
 				result = await reader.read();
+			} catch (error) {
+				if (!cancelled && !timedOut) { onReadFailure?.(); }
+				throw error;
 			} finally {
 				clearTimeout(timer);
 			}

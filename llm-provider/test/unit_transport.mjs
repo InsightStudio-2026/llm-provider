@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import * as zlib from 'node:zlib';
+import { GptHttpRequest, GptNetwork } from '../out/chatgpt_http.js';
+import { GptProgress } from '../out/chatgpt_progress.js';
 import { fetchWithRetry, honorRetryAfter, RETRY_AFTER_CAP_MS } from "../out/transport.js";
 import { readSseLines } from "../out/sse.js";
 
@@ -16,6 +19,61 @@ assert.equal(
 	true,
 	"HTTP-date header honoured",
 );
+
+{
+	const original = globalThis.fetch;
+	const large = JSON.stringify({ input: '压缩测试'.repeat(80000) });
+	const logs = [], calls = [];
+	const progress = new GptProgress(line => logs.push(line));
+	const network = new GptNetwork(() => true);
+	const send = (net, controller = new AbortController(), compression = true) =>
+		new GptHttpRequest(net, large, controller.signal, progress, compression, 5000).send({ Authorization: 'private' });
+	try {
+		globalThis.fetch = async (_, init) => {
+			calls.push(init);
+			if (init.method === 'HEAD') return new Response(null, { status: 405 });
+			return new Response(null, { status: init.headers['Content-Encoding'] ? 415 : 200 });
+		};
+		if (typeof zlib.zstdDecompressSync === 'function') {
+			assert.equal((await send(network)).status, 200);
+			assert.equal(calls.length, 2);
+			assert.equal(calls[0].headers['Content-Encoding'], 'zstd');
+			assert.equal(zlib.zstdDecompressSync(calls[0].body).toString(), large);
+			assert.equal(calls[1].body, large);
+			assert.equal(calls[1].headers['Content-Encoding'], undefined);
+			assert.ok(logs.some(line => line.includes('HTTP_415')));
+		}
+		calls.length = 0;
+		const offline = new GptNetwork(() => false, 35);
+		await assert.rejects(send(offline), /recovery wait expired/);
+		const controller = new AbortController();
+		const blocked = send(offline, controller, false);
+		controller.abort();
+		await assert.rejects(blocked, { name: 'AbortError' });
+		assert.equal(calls.length, 0, 'no model uploads offline');
+		network.disconnected();
+		await Promise.all([send(network, undefined, false), send(network, undefined, false)]);
+		assert.deepEqual(calls.map(c => c.method), ['HEAD', 'POST', 'POST']);
+		assert.equal(calls[0].headers, undefined); assert.equal(calls[0].body, undefined);
+		calls.length = 0;
+		let online = false;
+		const recovering = new GptNetwork(() => online);
+		const probe = globalThis.fetch;
+		globalThis.fetch = async (url, init) => {
+			if (!calls.length) { calls.push(init); return new Response(null, { status: 502 }); }
+			return probe(url, init);
+		};
+		const waiting = send(recovering, undefined, false);
+		assert.equal(calls.length, 0);
+		online = true;
+		assert.equal((await waiting).status, 200);
+		assert.deepEqual(calls.map(c => c.method), ['HEAD', 'HEAD', 'POST']);
+		assert.equal(calls[2].body, large);
+		assert.ok(!logs.join('').includes('private'));
+		assert.ok(!logs.join('').includes('压缩测试'));
+		console.log('GPT HTTP: Zstd roundtrip, 415 fallback, offline wait/cancel and shared recovery probe PASS');
+	} finally { network.dispose(); progress.finish('completed'); globalThis.fetch = original; }
+}
 
 let count = 0;
 const server = http.createServer((req, res) => {

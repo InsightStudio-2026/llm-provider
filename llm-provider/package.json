@@ -3,7 +3,7 @@
   "publisher": "InsightStudio-2026",
   "displayName": "LLM Provider",
   "description": "在 GitHub Copilot Chat 中使用 DeepSeek V4、ChatGPT，以及可选的 Qwen 国内 Token 套餐和 GLM 国内 Coding 套餐模型。",
-  "version": "1.5.96",
+  "version": "1.5.97",
   "icon": "assets/icon.png",
   "author": {
     "name": "Insight Studio",
@@ -1068,6 +1068,11 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "ChatGPT（Codex 订阅）后端总开关。关闭后，GPT 模型不再出现在模型选择器中。"
+        },
+        "llmProvider.chatgpt.compressRequests": {
+          "type": "boolean",
+          "default": true,
+          "description": "仅在 Codex 订阅通道对至少 256 KiB 的请求体尝试 Zstd 无损压缩；不改变图片、上下文或令牌用量。"
         },
         "llmProvider.chatgpt.usePromptCacheKey": {
           "type": "boolean",

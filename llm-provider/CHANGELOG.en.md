@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.97] - 2026-12-12
+
+- GPT subscription requests pause uploads while offline and can retry a transport failure before model output. The panel shows wait phase, attempts, failure reason, body and image sizes. After stopping chat, confirm Stop Transfer for a lingering request by start time, including from another window on the same account.
+- Try lossless Zstd for bodies of at least 256 KiB (`llmProvider.chatgpt.compressRequests`). Keep plain JSON if unsupported or not smaller, and fall back on HTTP 415 within the remaining attempt budget. Compression does not lower token usage.
+
 ## [1.5.96] - 2026-12-12
 
 - The GPT status bar and tooltip now use the reported quota duration. Weekly-only plans no longer appear as five-hour limits. Missing durations use neutral primary/secondary labels rather than guessing from the reset countdown.

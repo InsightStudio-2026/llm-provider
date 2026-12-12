@@ -5,8 +5,22 @@ import * as path from 'node:path';
 const WINDOW = 30 * 60_000;
 const HEARTBEAT_EXPIRY = 20_000;
 export const STALL_MS = 90_000;
-export type Phase = 'connecting' | 'waiting' | 'streaming';
-export interface Activity { phase: Phase; since: number; progress: number }
+export type Phase = 'connecting' | 'waiting' | 'streaming' | 'offline' | 'backoff';
+export interface Activity {
+	phase: Phase; since: number; progress: number; id?: string;
+	attempt?: number; limit?: number; reason?: string; retryAt?: number;
+	bytes?: number; upload?: number; images?: number; imageBytes?: number;
+}
+const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function snapshotActivity(a: Activity): Activity {
+	const { phase, since, progress, id, attempt, limit, reason, retryAt, bytes, upload, images, imageBytes } = a;
+	return { phase, since, progress, id: typeof id === 'string' && requestId.test(id) ? id : undefined,
+		attempt: count(attempt) ? attempt : undefined, limit: count(limit) ? limit : undefined,
+		reason: typeof reason === 'string' && /^[A-Z][A-Z0-9_]{1,39}$/.test(reason) ? reason : undefined,
+		retryAt: count(retryAt) ? retryAt : undefined, bytes: count(bytes) ? bytes : undefined,
+		upload: count(upload) ? upload : undefined, images: count(images) ? images : undefined,
+		imageBytes: count(imageBytes) ? imageBytes : undefined };
+}
 export interface Sample { at: number; input: number; output: number; cached?: number; tool: boolean }
 interface Snapshot { at: number; samples: Sample[]; active: Activity[] }
 
@@ -44,6 +58,28 @@ export class GptWindow {
 	private lastCleanup = 0;
 	private failed = false;
 	readonly active = new Set<Activity>();
+	private readonly stops = new Map<string, () => void>();
+
+	track(activity: Activity, cancel?: () => void) {
+		this.active.add(activity);
+		if (activity.id && cancel) { this.stops.set(activity.id, cancel); }
+		void this.publish();
+		return () => {
+			if (activity.id) { this.stops.delete(activity.id); }
+			if (this.active.delete(activity)) { void this.publish(); }
+		};
+	}
+
+	async cancel(id: string) {
+		if (!requestId.test(id)) { return false; }
+		const local = this.stops.get(id);
+		if (local) { local(); return true; }
+		if (!this.directory || !this.read().active.some(a => a.id === id)) { return false; }
+		try {
+			await fs.writeFile(path.join(this.directory, id + '.stop'), '', { flag: 'wx', mode: 0o600 });
+			return true;
+		} catch { return false; }
+	}
 
 	constructor(root: string | undefined, account: string, private readonly log?: (message: string) => void) {
 		if (root && account.trim()) {
@@ -84,7 +120,7 @@ export class GptWindow {
 		const dir = this.directory;
 		if (!dir || (!this.active.size && !this.samples.length && !this.wrote)) { return this.pending; }
 		const snapshot: Snapshot = { at: now, samples: this.samples,
-			active: [...this.active].map(({ phase, since, progress }) => ({ phase, since, progress })) };
+			active: [...this.active].map(snapshotActivity) };
 		const data = JSON.stringify(snapshot);
 		this.wrote = true;
 		this.pending = this.pending.then(async () => {
@@ -106,6 +142,16 @@ export class GptWindow {
 		try {
 			const cleanup = now - this.lastCleanup >= 60_000;
 			for (const name of await fs.readdir(dir)) {
+				if (name.endsWith('.stop') && requestId.test(name.slice(0, -5))) {
+					const stop = this.stops.get(name.slice(0, -5));
+					const marker = path.join(dir, name);
+					if (stop) { stop(); }
+					const stale = cleanup && !stop ? await fs.lstat(marker).catch(() => undefined) : undefined;
+					if (stop || (stale && stale.mtimeMs < now - HEARTBEAT_EXPIRY)) {
+						await fs.unlink(marker).catch(() => {});
+					}
+					continue;
+				}
 				if (!/^[a-f0-9-]{36}\.json(?:\.tmp)?$/.test(name)) { continue; }
 				const file = path.join(dir, name);
 				try {
@@ -119,7 +165,7 @@ export class GptWindow {
 					const peer: Snapshot = JSON.parse(await fs.readFile(file, 'utf8'));
 					if (!peer || !count(peer.at) || peer.at > Date.now() || !Array.isArray(peer.samples) || !Array.isArray(peer.active)) { continue; }
 					peers.push({ at: peer.at, samples: peer.samples.filter(validSample), active: peer.active.filter(a => a &&
-						['connecting', 'waiting', 'streaming'].includes(a.phase) && count(a.since) && count(a.progress) && a.since <= a.progress && a.progress <= peer.at) });
+						['connecting', 'waiting', 'streaming', 'offline', 'backoff'].includes(a.phase) && count(a.since) && count(a.progress) && a.since <= a.progress && a.progress <= peer.at).map(snapshotActivity) });
 				} catch { /* A stale, replaced or corrupt peer must not hide other writers. */ }
 			}
 			if (cleanup) { this.lastCleanup = now; }
@@ -132,6 +178,7 @@ export class GptWindow {
 	}
 
 	close() {
+		this.stops.clear();
 		this.active.clear();
 		return this.publish();
 	}

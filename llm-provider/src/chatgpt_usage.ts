@@ -6,6 +6,9 @@ import { buildQuotaBarSvgDataUri, createSourceStatusItem, formatResetCountdown }
 
 export const CHATGPT_USAGE_ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 export const REFRESH_CHATGPT_USAGE_COMMAND = "llmProvider.chatgpt.refreshUsage";
+export const STOP_GPT_REQUEST = 'llmProvider.chatgpt.stopRequest';
+
+const size = (bytes: number) => bytes < 1048576 ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / 1048576).toFixed(2) + ' MiB';
 
 export interface ChatGptRateLimitWindow {
 	readonly usedPercent: number;
@@ -161,17 +164,24 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		finally { this.polling = false; }
 	}
 
-	startActivity(accountId: string, activity: Activity) {
+	startActivity(accountId: string, activity: Activity, cancel: () => void) {
 		if (this.closing || !this.selectAccount() || accountId !== this.account) { return; }
-		const stats = this.stats;
-		stats.active.add(activity);
-		void stats.publish();
+		const stop = this.stats.track(activity, cancel);
 		this.render(true);
-		return () => {
-			if (!stats.active.delete(activity)) { return; }
-			void stats.publish();
-			this.render();
-		};
+		return () => { stop(); this.render(); };
+	}
+
+	async cancelRequest(id: unknown) {
+		if (typeof id !== 'string' || this.closing || !this.selectAccount()) { return; }
+		const stats = this.stats;
+		const request = stats.read().active.find(a => a.id === id);
+		if (!request) { return; }
+		const confirm = '停止传输';
+		const choice = await vscode.window.showWarningMessage(
+			`停止 ${new Date(request.since).toLocaleTimeString()} 开始的 GPT 请求？请先在聊天中点停止，避免宿主另行重试。`,
+			{ modal: true }, confirm);
+		if (choice !== confirm || this.closing || !this.selectAccount() || stats !== this.stats) { return; }
+		if (!await stats.cancel(id)) { void vscode.window.showWarningMessage('请求已结束或无法通知处理窗口。'); }
 	}
 
 	recordTurnUsage(promptTokens: number, completionTokens: number, cachedTokens?: number, tool = false, accountId?: string): void {
@@ -253,7 +263,7 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		const md = new vscode.MarkdownString("", true);
 		md.supportHtml = true;
 		md.supportThemeIcons = true;
-		md.isTrusted = { enabledCommands: [REFRESH_CHATGPT_USAGE_COMMAND] };
+		md.isTrusted = { enabledCommands: [REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST] };
 
 		md.appendMarkdown(`### $(hubot) ChatGPT 订阅额度 &nbsp; [$(refresh) 刷新](command:${REFRESH_CHATGPT_USAGE_COMMAND})\n\n`);
 		if (!hasAuth) {
@@ -282,10 +292,22 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		const scope = this.stats.shared ? '本机同账号 · 全部窗口' : '仅本扩展宿主';
 		md.appendMarkdown(`**${scope} · 最近 30 分钟**\n\n`);
 		if (active.length) {
-			const oldest = active.reduce((a, b) => a.progress < b.progress ? a : b);
-			const wait = Math.max(0, Date.now() - oldest.progress);
-			const phase = { connecting: '等待响应头', waiting: '等待首个输出', streaming: '接收输出' }[oldest.phase];
-			md.appendMarkdown(`$(sync) ${active.length} 个请求进行中 · ${phase} · ${Math.floor(wait / 1000)} 秒无新进展${wait >= STALL_MS ? ' $(warning) 等待较久' : ''}\n\n`);
+			md.appendMarkdown(`$(sync) ${active.length} 个请求进行中\n\n`);
+			for (const a of active) {
+				const now = Date.now();
+				const wait = Math.max(0, now - a.progress);
+				const phase = { connecting: '等待响应头', waiting: '等待首个输出', streaming: '接收输出', offline: '等待网络恢复', backoff: '等待重试' }[a.phase];
+				const attempt = a.attempt ? ` · 第 ${a.attempt}/${a.limit ?? 3} 次尝试` : '';
+				const reason = a.reason ? ` · 上次：${a.reason}` : '';
+				const delay = a.retryAt ? ` · ${Math.max(0, Math.ceil((a.retryAt - now) / 1000))} 秒后重试` : '';
+				const stop = a.id ? ` · [停止传输](command:${STOP_GPT_REQUEST}?${encodeURIComponent(JSON.stringify([a.id]))})` : '';
+				md.appendMarkdown(`**${phase}** · ${new Date(a.since).toLocaleTimeString()} 开始${attempt}${reason}${delay}${stop}\n\n`);
+				if (a.bytes && a.upload) {
+					const body = a.upload < a.bytes ? `${size(a.bytes)} → ${size(a.upload)} (Zstd)` : size(a.bytes);
+					md.appendMarkdown(`请求体 ${body} · 含图 ${a.images ?? 0} 张（编码后 ${size(a.imageBytes ?? 0)}）\n\n`);
+				}
+				md.appendMarkdown(`累计 ${Math.max(0, Math.floor((now - a.since) / 1000))} 秒 · ${Math.floor(wait / 1000)} 秒无新进展${wait >= STALL_MS ? ' $(warning) 等待较久' : ''}\n\n`);
+			}
 		}
 		if (latest) {
 			const rate = (hits: number | undefined, total: number) => hits !== undefined && total > 0 ? `${(100 * hits / total).toFixed(1)}%` : '未知';
