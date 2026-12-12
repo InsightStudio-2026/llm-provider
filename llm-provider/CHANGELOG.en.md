@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.91] - 2026-12-10
+
+- When a GPT stream ends without visible text or a tool call, recover available assistant text, refusal text, or completed function calls from its final events without resending the request. Normal streams are not replayed. Reasoning alone and unfinished tool calls are not turned into answers. The output channel distinguishes `responses.recovered_output` from `responses.empty_output`.
+
 ## [1.5.90] - 2026-12-09
 
 - Hold previously confirmed GPT routes — Standard included — for up to five minutes across unreadable snapshots, missing model rows or missing speed metadata within an extension host. Hidden rows and listed rows withdrawing Fast take effect immediately, without silent downgrades; log retention and removal causes.

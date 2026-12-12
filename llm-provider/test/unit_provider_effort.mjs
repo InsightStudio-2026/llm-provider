@@ -31,6 +31,7 @@ const authMock = {
 };
 let sent = [];
 let streamMode = "normal";
+let fixtureEvents;
 let responsesUsage;
 const skillCases = [
 	["skill", { skill: "fixture-skill", server: "", uri: "" }, { skill: "fixture-skill" }],
@@ -99,6 +100,7 @@ async function mockFetch(url, init) {
 		];
 		sse = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
 	}
+	if (fixtureEvents) sse = fixtureEvents.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
 	return new Response(sse, { status: 200 });
 }
 const modules = new Map();
@@ -183,7 +185,7 @@ async function request(backend, variant, kind, options) {
 		);
 		assert.equal(resolutions, 1, "resolve exactly once");
 		assert.equal(sent.length, 1, "one mocked request");
-		assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
+		if (!fixtureEvents) assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
 		return { body: sent[0].body, snapshot: provider.contextUsage.getSnapshot(), parts, logs };
 	} finally {
 		provider.dispose();
@@ -308,6 +310,35 @@ await check("stream guard: GPT silence-based idle, DeepSeek keeps the default", 
 	assert.equal(deepseek.streamIdleTimeout, undefined);
 });
 const dsVariant = await deepseek.findVariant("deepseek-v4-pro");
+await check('GPT empty-turn recovery forwards only real output and never sends a second request', async () => {
+	const message = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] };
+	const tool = { type: 'function_call', status: 'completed', call_id: 'call-test', name: 'fixture', arguments: '{"count":2}' };
+	const done = item => ({ type: 'response.output_item.done', item });
+	const completed = output => ({ type: 'response.completed', response: { output, usage: { input_tokens: 349531, output_tokens: 30, output_tokens_details: { reasoning_tokens: 24 } } } });
+	const textDone = { type: 'response.output_text.done', text: 'answer' };
+	const cases = [
+		[[textDone, done(message), completed([message])], 'answer', false],
+		[[textDone, completed([])], 'answer', false],
+		[[done(message), completed([])], 'answer', false],
+		[[{ type: 'response.output_text.delta', delta: 'answer' }, textDone, done(message), completed([message])], 'answer', false],
+		[[completed([{ ...message, content: [{ type: 'refusal', refusal: 'Unavailable' }] }])], 'Unavailable', false],
+		[[completed([tool])], '', true],
+		[[done(tool), completed([tool])], '', true],
+		[[completed([{ type: 'reasoning', summary: [] }])], '', false],
+		[[{ type: 'response.incomplete', response: { output: [{ ...tool, status: 'incomplete' }] } }], '', false],
+	];
+	try {
+		for (const [events, text, hasTool] of cases) {
+			fixtureEvents = events;
+			const { parts, logs } = await request(gpt, astra, 'main-agent', {});
+			assert.equal(parts.filter(p => p instanceof vscode.LanguageModelTextPart).map(p => p.value).join(''), text);
+			const calls = parts.filter(p => p instanceof vscode.LanguageModelToolCallPart);
+			assert.equal(calls.length, hasTool ? 1 : 0);
+			if (hasTool) assert.deepEqual(calls[0].input, { count: 2 });
+			assert.equal(logs.some(s => s.startsWith('responses.empty_output')), !text && !hasTool);
+		}
+	} finally { fixtureEvents = undefined; }
+});
 await check("Responses cache usage preserves a missing count vs zero for GPT only", async () => {
 	const previousProtocol = protocol;
 	const recorded = [];

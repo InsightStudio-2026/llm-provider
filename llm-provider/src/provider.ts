@@ -2264,6 +2264,48 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		/** Trimmed tail of the previous summary chunk, used to detect bold
 		 * headings glued inside one segment (server omits the newline). */
 		let lastSummaryTail = "";
+		const gpt = this.backend.vendor === "insight-codex";
+		let hasText = false;
+		const partSnapshots: string[] = [];
+		const messageSnapshots: string[] = [];
+		const emitText = (text: string) => {
+			ctx.activeThinkingId = undefined;
+			this.markFirstDelta(ctx, "text");
+			progress.report(new vscode.LanguageModelTextPart(text));
+			if (text.trim()) { hasText = true; }
+		};
+		const messageText = (item: Record<string, unknown>): string => {
+			if (item.type !== "message" || item.role !== "assistant" || !Array.isArray(item.content)) { return ""; }
+			return item.content.map(part => {
+				if (part?.type === "output_text" && typeof part.text === "string") { return part.text; }
+				if (part?.type === "refusal" && typeof part.refusal === "string") { return part.refusal; }
+				return "";
+			}).join("");
+		};
+		const emitTool = (item: Record<string, unknown>) => {
+			if (item.status === "incomplete") { return; }
+			const callId = typeof item.call_id === "string" ? item.call_id : "";
+			const name = typeof item.name === "string" ? item.name : "";
+			if (!callId || !name) { throw new Error("Incomplete Responses tool call: missing ID or name"); }
+			if (emittedCalls.has(callId)) { return; }
+			const argsRaw = typeof item.arguments === "string" && item.arguments.length > 0
+				? item.arguments : (argBuffers.get(String(item.id)) ?? argBuffers.get(callId) ?? "{}");
+			const parsedArgs = tryParseJSONObject(argsRaw);
+			if (!parsedArgs.ok) {
+				this.log("responses.bad_tool_args", { callId, name });
+				throw new Error(`Invalid JSON for Responses tool call ${name}`);
+			}
+			const hostName = ctx.wireNameToHost.get(name) ?? name;
+			if (this.backend.separateSummaryHeadings && lastSummaryKey !== undefined && ctx.activeThinkingId && !ctx.reasoning.endsWith("\n\n")) {
+				this.emitReasoningChunk(ctx, ctx.reasoning.endsWith("\n") ? "\n" : "\n\n", progress);
+			}
+			ctx.activeThinkingId = undefined;
+			const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value) ?? parsedArgs.value;
+			progress.report(new vscode.LanguageModelToolCallPart(callId, hostName, args));
+			emittedCalls.add(callId);
+			argBuffers.delete(callId);
+			argBuffers.delete(String(item.id));
+		};
 
 		try {
 			for await (const line of readSseLines(responseBody, token, idleTimeoutMs)) {
@@ -2352,13 +2394,19 @@ const parsed = parseResponsesEventLine(line);
 							}
 							break;
 						}
+						case "response.refusal.delta":
 						case "response.output_text.delta": {
+							if (type === "response.refusal.delta" && !gpt) { break; }
 							const delta = evt.delta;
 							if (typeof delta === "string" && delta.length > 0) {
-								ctx.activeThinkingId = undefined;
-								this.markFirstDelta(ctx, "text");
-								progress.report(new vscode.LanguageModelTextPart(delta));
+								emitText(delta);
 							}
+							break;
+						}
+						case "response.refusal.done":
+						case "response.output_text.done": {
+							const text = type === "response.refusal.done" ? evt.refusal : evt.text;
+							if (gpt && !hasText && !emittedCalls.size && typeof text === "string") { partSnapshots.push(text); }
 							break;
 						}
 						case "response.function_call_arguments.delta": {
@@ -2373,43 +2421,10 @@ const parsed = parseResponsesEventLine(line);
 						case "response.output_item.done": {
 							const item = evt.item as Record<string, unknown> | undefined;
 							if (item && item.type === "function_call") {
-								if (item.status === "incomplete") { break; }
-								const callId = typeof item.call_id === "string" ? item.call_id : "";
-								const name = typeof item.name === "string" ? item.name : "";
-								if (!callId || !name) { throw new Error("Incomplete Responses tool call: missing ID or name"); }
-								if (emittedCalls.has(callId)) { break; }
-								// Prefer the complete arguments carried by the
-								// item; fall back to accumulated deltas.
-								const argsRaw =
-									typeof item.arguments === "string" && item.arguments.length > 0
-										? item.arguments
-										: (argBuffers.get(String(item.id)) ?? argBuffers.get(callId) ?? "{}");
-								const parsedArgs = tryParseJSONObject(argsRaw);
-								if (!parsedArgs.ok) {
-									this.log("responses.bad_tool_args", {
-										callId,
-										name,
-										snippet: argsRaw.slice(0, 200),
-									});
-									throw new Error(`Invalid JSON for Responses tool call ${name}`);
-								}
-								// The model echoes the wire alias; report the
-								// HOST name so VS Code's tool registry can
-								// dispatch (same reverse mapping as the CC
-								// path). Unknown names pass through unchanged.
-								const hostName = ctx.wireNameToHost.get(name) ?? name;
-								const id = callId;
-								// The harness can concatenate thinking from separate tool turns. End the
-								// outgoing paragraph while its thinking part is still active.
-								if (this.backend.separateSummaryHeadings && lastSummaryKey !== undefined && ctx.activeThinkingId && !ctx.reasoning.endsWith("\n\n")) {
-									this.emitReasoningChunk(ctx, ctx.reasoning.endsWith("\n") ? "\n" : "\n\n", progress);
-								}
-								ctx.activeThinkingId = undefined;
-								const args = this.backend.normalizeToolArguments?.(hostName, parsedArgs.value) ?? parsedArgs.value;
-								progress.report(new vscode.LanguageModelToolCallPart(id, hostName, args));
-								emittedCalls.add(callId);
-								argBuffers.delete(callId);
-								argBuffers.delete(String(item.id));
+								emitTool(item);
+							} else if (gpt && item && !hasText && !emittedCalls.size) {
+								const text = messageText(item);
+								if (text) { messageSnapshots.push(text); }
 							}
 							break;
 						}
@@ -2425,6 +2440,30 @@ const parsed = parseResponsesEventLine(line);
 							// matter most.
 							if (usage) {
 								lastUsage = mapResponsesUsage(usage);
+							}
+							if (gpt && !hasText && !emittedCalls.size) {
+								// Prefer the terminal snapshot. A done event repeats a delta on normal
+								// streams; never replay snapshots once a visible reply was delivered.
+								const output: unknown[] = Array.isArray(response?.output) ? response.output : [];
+								for (const value of output) {
+									if (!value || typeof value !== 'object') { continue; }
+									const item = value as Record<string, unknown>;
+									const text = messageText(item);
+									if (text.trim()) { emitText(text); }
+									else if (type === 'response.completed' && item.type === 'function_call' && item.status === 'completed' && typeof item.arguments === 'string' && item.arguments.trim()) { emitTool(item); }
+								}
+								if (!hasText && !emittedCalls.size) {
+									const text = messageSnapshots.join('') || partSnapshots.join('');
+									if (text.trim()) { emitText(text); }
+								}
+								const itemKinds = output.map(item => {
+									const kind = item && typeof item === 'object' && 'type' in item ? item.type : undefined;
+									return kind === 'message' || kind === 'function_call' || kind === 'reasoning' ? kind : 'other';
+								});
+								this.log(hasText || emittedCalls.size ? 'responses.recovered_output' : 'responses.empty_output', {
+									event: type, itemKinds: [...new Set(itemKinds)], outputItems: output.length, outputTokens: usage?.output_tokens,
+									reasoningTokens: usage?.output_tokens_details?.reasoning_tokens,
+								});
 							}
 							if (type === "response.incomplete") {
 								// Truncated but VALID — the host already holds the
