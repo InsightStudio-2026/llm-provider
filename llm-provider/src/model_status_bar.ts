@@ -208,7 +208,7 @@ export class ModelStatusBar implements vscode.Disposable {
 }
 
 /** Virtual StatusBarItem backing one vendor tab. */
-class StatusSlot {
+export class StatusSlot {
 	text = "";
 	tooltip: string | vscode.MarkdownString | undefined;
 	color: string | vscode.ThemeColor | undefined;

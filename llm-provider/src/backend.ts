@@ -30,6 +30,7 @@ import { GptRoutes } from './chatgpt_routes';
 import type { Transfer, TransportMode } from './chatgpt_continuation';
 import { CODEX_RESPONSES, GptNetwork } from './chatgpt_http';
 import type { Activity } from './chatgpt_window';
+import type { GptAccounts, GptSelection } from './chatgpt_accounts';
 import type { SpeedSample } from './chatgpt_metrics';
 import type { ModelBillingFacts } from "./model_description";
 import { applyChatGptRequestBodyHooks, applyPersistentMode } from "./responses";
@@ -48,6 +49,8 @@ export interface AuthMaterial {
 	readonly token: string;
 	/** ChatGPT backend: value for the ChatGPT-Account-Id header. */
 	readonly accountId?: string;
+	readonly profileId?: string;
+	readonly statsKey?: string;
 	/** Bind dynamic-channel credentials to their captured destination. */
 	readonly endpoint?: string;
 	readonly configurationId?: string;
@@ -216,6 +219,7 @@ export interface BackendDescriptor {
 	 * DeepSeek returns undefined (current behaviour: surface the error).
 	 */
 	onAuthFailure?(): Promise<AuthMaterial | undefined>;
+	openAccount?(model: string, conversation: unknown, history: boolean): Promise<GptSelection>;
 
 	// ---- Request ----
 	readonly responsesEndpoint: string;
@@ -777,6 +781,7 @@ function chatgptModelsCachePath(): string {
 }
 
 export interface CreateChatGptDescriptorOptions {
+	readonly accounts?: GptAccounts;
 	/** Logging sink (shared OutputChannel; lines carry the provider's prefix). */
 	readonly log: (message: string) => void;
 	/** Optional usage hook for the shared status bar's GPT tab. */
@@ -809,7 +814,8 @@ export function createChatGptDescriptor(
 	});
 
 	const readCatalog = createCatalogReader(opts.log);
-	const catalog = () => readCatalog(chatgptModelsCachePath());
+	const accounts = opts.accounts;
+	const catalog = () => accounts ? accounts.picker() : readCatalog(chatgptModelsCachePath());
 
 	/** Per-conversation `skill` failure streak. Feeds the placeholder-
 	 * sentinel repair below: observed live, gpt-6.3-astra answered a review
@@ -840,19 +846,22 @@ export function createChatGptDescriptor(
 	const onCatalogChangeEmitter = new vscode.EventEmitter<void>();
 	const signatureOf = (): string => {
 		const snapshot = catalog();
-		return JSON.stringify([snapshot.entries, snapshot.stale, !!snapshot.retained]);
+		return JSON.stringify([accounts?.profiles()[0].id, snapshot.entries, snapshot.stale, !!snapshot.retained]);
 	};
 	let lastSignature = signatureOf();
 	const pollTimer = setInterval(() => {
-		const sig = signatureOf();
+		let sig: string;
+		try { sig = signatureOf(); } catch { return; }
 		if (sig !== lastSignature) {
 			onCatalogChangeEmitter.fire();
 		}
 		lastSignature = sig;
 	}, 30_000);
+	const change = accounts?.onChange(() => onCatalogChangeEmitter.fire());
 
 	return {
 		vendor: "insight-codex",
+		openAccount: accounts?.open.bind(accounts),
 		normalizeToolArguments(name, args, hostTools, conversationId) {
 			if (name !== "skill") { return args; }
 			const { skill, server, uri, ...rest } = args;
@@ -911,7 +920,7 @@ export function createChatGptDescriptor(
 			if (skillFailureStreak.size > 32) { skillFailureStreak.delete(skillFailureStreak.keys().next().value!); }
 		},
 		secretStorageKey: null,
-		dispose: () => { routes.dispose(); network.dispose(); clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },
+		dispose: () => { change?.(); routes.dispose(); network.dispose(); clearInterval(pollTimer); onCatalogChangeEmitter.dispose(); },
 		displayName: "ChatGPT Provider",
 		logPrefix: "[chatgpt] ",
 
@@ -930,6 +939,7 @@ export function createChatGptDescriptor(
 			'If Codex is configured with cli_auth_credentials_store=keyring, switch it to "file" so the shared auth.json exists.',
 
 		async hasAuth() {
+			if (accounts) { return accounts.ready(); }
 			return (await auth.tryReadAsync()) !== undefined;
 		},
 
@@ -1180,10 +1190,10 @@ export function createChatGptDescriptor(
 		get prewarm() { return chatgptConfig().get<boolean>('prewarm', true); },
 		get compressRequests() { return chatgptConfig().get<boolean>('compressRequests', true); },
 		startProgress(auth, cancel) {
-			return new GptProgress(opts.log, activity => opts.onActivity?.(auth.accountId ?? '', activity, cancel));
+			return new GptProgress(opts.log, activity => opts.onActivity?.(auth.statsKey ?? auth.accountId ?? '', activity, cancel));
 		},
 		recordUsage(_variant, auth, usage, tool = false, transfer): void {
-			opts.onUsage?.(usage, auth.accountId ?? '', tool, transfer);
+			opts.onUsage?.(usage, auth.statsKey ?? auth.accountId ?? '', tool, transfer);
 		},
 	};
 }

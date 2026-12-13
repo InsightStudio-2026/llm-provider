@@ -21,7 +21,8 @@ import {
 	installModelStatusBar,
 	type StatusSourceId,
 } from "./model_status_bar";
-import { ChatGptStatusTracker, REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST } from "./chatgpt_usage";
+import { REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST } from "./chatgpt_usage";
+import { GptAccountPanel, MANAGE_GPT, openAccounts } from './chatgpt_management';
 
 const SECRET_KEY = "deepseekv4.apiKey";
 const MANAGE_COMMAND = "deepseekv4.manage";
@@ -99,17 +100,27 @@ export function activate(context: vscode.ExtensionContext) {
 	installModelStatusBar(modelStatusBar);
 	const statusBar = createSourceStatusItem("deepseek", 100, rawStatusBar);
 	statusBar.command = SHOW_LOG_COMMAND;
-	const chatgptStatus = new ChatGptStatusTracker((m) => outputChannel.appendLine(m), context.globalStorageUri?.fsPath);
-	registerShutdown(context, () => chatgptStatus.shutdown());
-	modelStatusBar.registerRefresher("gpt", () => chatgptStatus.refresh());
+	const log = (m: string) => outputChannel.appendLine(m);
+	const enabled = vscode.workspace.getConfiguration('llmProvider.chatgpt').get<boolean>('enabled', true);
+	const accounts = (() => {
+		if (!enabled) { return; }
+		try { return openAccounts(context.globalStorageUri.fsPath, log); }
+		catch { log('[gpt.accounts] local registry unavailable; GPT routing disabled to protect existing bindings'); return; }
+	})();
+	const chatgptStatus = accounts && new GptAccountPanel(accounts, context.globalStorageUri.fsPath, log);
+	if (chatgptStatus) {
+		registerShutdown(context, () => chatgptStatus.shutdown());
+		modelStatusBar.registerRefresher('gpt', () => chatgptStatus.refresh());
+	}
 	context.subscriptions.push(
 		rawStatusBar,
 		modelStatusBar,
-		chatgptStatus,
+		vscode.commands.registerCommand(MANAGE_GPT, () => chatgptStatus ? chatgptStatus.manage() :
+			vscode.window.showWarningMessage(enabled ? 'GPT 本地账号注册表不可用。请检查 VS Code 版本、本地存储权限并重新加载窗口。' : '请先启用 GPT 后端并重载窗口。')),
 		vscode.commands.registerCommand(SELECT_TAB_COMMAND, (tab: StatusSourceId) => modelStatusBar.selectTab(tab, true)),
 		vscode.commands.registerCommand(PICK_TAB_COMMAND, () => modelStatusBar.pickTab()),
-		vscode.commands.registerCommand(REFRESH_CHATGPT_USAGE_COMMAND, () => chatgptStatus.refresh()),
-		vscode.commands.registerCommand(STOP_GPT_REQUEST, id => chatgptStatus.cancelRequest(id)),
+		vscode.commands.registerCommand(REFRESH_CHATGPT_USAGE_COMMAND, () => chatgptStatus?.refresh()),
+		vscode.commands.registerCommand(STOP_GPT_REQUEST, id => chatgptStatus?.cancelRequest(id)),
 	);
 	registerShutdown(context, shutdownVisionTests);
 	const vision = registerVisionPlugin(context);
@@ -136,12 +147,12 @@ export function activate(context: vscode.ExtensionContext) {
 	// catalog (docs/OPENAI_SUBSCRIPTION_PLAN.md §4.1). Gated by the
 	// `llmProvider.chatgpt.enabled` master switch (takes effect on reload).
 	const children: RuntimeModelProvider[] = [provider];
-	if (vscode.workspace.getConfiguration("llmProvider.chatgpt").get<boolean>("enabled", true)) {
+	if (accounts && chatgptStatus) {
 		const gpt = createChatGptDescriptor({
-			log: (m) => outputChannel.appendLine(m),
-			onActivity: (account, activity, cancel) => chatgptStatus.startActivity(account, activity, cancel),
-			onSpeed: (account, sample) => chatgptStatus.recordSpeed(account, sample),
-			onUsage: (u, account, tool, transfer) => chatgptStatus.recordTurnUsage(
+			log, accounts,
+			onActivity: (account, activity, cancel) => chatgptStatus.forAccount(account)?.startActivity(account, activity, cancel),
+			onSpeed: (account, sample) => chatgptStatus.forAccount(account)?.recordSpeed(account, sample),
+			onUsage: (u, account, tool, transfer) => chatgptStatus.forAccount(account)?.recordTurnUsage(
 				u.prompt_tokens ?? 0, u.completion_tokens ?? 0, u.prompt_cache_hit_tokens, tool, account, transfer,
 			),
 		});
@@ -185,7 +196,10 @@ export function activate(context: vscode.ExtensionContext) {
 	// (`deepseek-v4/<model>` and `insight-codex/<model>` →
 	// `llm-provider/<model>`) — existing selections need one re-pick.
 	const unified = new UnifiedChatModelProvider(children);
-	registerShutdown(context, async () => { await Promise.all(children.map(child => child.shutdown?.() ?? child.dispose())); unified.dispose(); });
+	registerShutdown(context, async () => {
+		try { await Promise.all(children.map(child => child.shutdown?.() ?? child.dispose())); }
+		finally { unified.dispose(); accounts?.close(); }
+	});
 	context.subscriptions.push(
 		vscode.lm.registerLanguageModelChatProvider(VENDOR, unified),
 		unified,
@@ -304,7 +318,7 @@ export function activate(context: vscode.ExtensionContext) {
 	// hasn't already configured a key. Fire-and-forget so activation isn't
 	// blocked on the welcome flow; failures (e.g. unknown walkthrough id
 	// during dev) just log and don't break the extension.
-	const setup = registerSetup(context);
+	const setup = registerSetup(context, () => accounts?.ready() ?? false);
 	void showWelcomeIfNeeded(context, outputChannel, setup.show);
 }
 

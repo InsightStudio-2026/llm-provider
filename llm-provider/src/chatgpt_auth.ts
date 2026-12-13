@@ -52,6 +52,8 @@ export interface AuthSnapshot {
 	readonly token: string;
 	readonly accountId: string;
 	readonly refreshToken: string | undefined;
+	readonly subscription?: boolean;
+	readonly userId?: string;
 	/** JWT `exp` (seconds); undefined when the token is not a decodable JWT. */
 	readonly exp: number | undefined;
 }
@@ -87,6 +89,7 @@ function defaultRefreshTransport(body: RefreshRequestBody): Promise<{ status: nu
 				res.on("end", () => resolve({ status: res.statusCode ?? 0, body: raw }));
 			}
 		);
+		req.setTimeout(30_000, () => req.destroy(new Error("GPT credential refresh timed out")));
 		req.on("error", reject);
 		req.write(payload);
 		req.end();
@@ -218,8 +221,15 @@ export class ChatGptAuthManager {
 		if (!token) {
 			throw new ChatGptAuthExpiredError(`no access_token in ${this.opts.authPath}`);
 		}
+		// Multiple users can belong to one workspace. Claims identify local partitions, never authorize requests.
+		let userId: string | undefined;
+		try {
+			const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+			const user = claims?.['https://api.openai.com/auth']?.chatgpt_user_id ?? claims?.sub;
+			if (typeof user === 'string') { userId = user; }
+		} catch { /* No JWT claims available. */ }
 		return {
-			token,
+			token, userId, subscription: !!auth.tokens?.access_token,
 			accountId: auth.tokens?.account_id ?? "",
 			refreshToken: auth.tokens?.refresh_token,
 			exp: decodeJwtExpiry(token),
@@ -413,14 +423,12 @@ export class ChatGptAuthManager {
 				throw new ChatGptAuthBusyError("credential file changed during refresh");
 			}
 			if (res.status !== 200) {
-				throw new ChatGptAuthExpiredError(`refresh HTTP ${res.status}: ${res.body.slice(0, 200)}`);
+				throw new ChatGptAuthExpiredError(`refresh HTTP ${res.status}`);
 			}
-			const tok = JSON.parse(res.body) as {
-				id_token?: string;
-				access_token?: string;
-				refresh_token?: string;
-			};
-			if (!tok.access_token) {
+			let tok: AuthFileShape['tokens'];
+			try { tok = JSON.parse(res.body); }
+			catch { throw new ChatGptAuthExpiredError('invalid refresh response'); }
+			if (!tok?.access_token) {
 				throw new ChatGptAuthExpiredError("refresh response has no access_token");
 			}
 			// Atomic write-back so a concurrent desktop/CLI reader never sees

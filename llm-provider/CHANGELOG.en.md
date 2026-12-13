@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.101] - 2026-12-13
+
+- Manage multiple GPT subscriptions through separate official CLI logins or mounted Codex homes. Inspect quotas, cache hits and throughput per account.
+- Share the default for new chats across windows. Keep existing conversations bound until explicitly reassigned. Validate models, retries and cache scope against the actual account; no quota-based rotation. Move any workspace-level auth/catalog path overrides to user settings.
+
 ## [1.5.100] - 2026-12-12
 
 - Offer **Ultra** in the native reasoning picker for eligible GPT models at either speed. Resolve the wire effort from the catalog and guide the primary agent to delegate independent work when permitted and `task` is available. Delegation is not forced.

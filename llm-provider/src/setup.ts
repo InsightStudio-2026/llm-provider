@@ -30,6 +30,7 @@ const ALLOWED_EXTRA_COMMANDS = new Set<string>([
 	"deepseekv4.showLog",
 	"llmProvider.vision.manage",
 	"llmProvider.chatgpt.refreshUsage",
+	"llmProvider.chatgpt.accounts",
 	"llmProvider.gemini.subscription.showQuota",
 	"llmProvider.gemini.subscription.diagnose",
 	"llmProvider.gemini.testConnection",
@@ -83,7 +84,7 @@ function backendSettingsQuery(backend: Backend): string {
 	return `llmProvider.${backend}`;
 }
 
-export function registerSetup(context: vscode.ExtensionContext): {
+export function registerSetup(context: vscode.ExtensionContext, gptReady?: () => boolean): {
 	show(): Promise<void>;
 	resolveWebviewView(webviewView: vscode.WebviewView): Promise<void>;
 } {
@@ -159,7 +160,7 @@ export function registerSetup(context: vscode.ExtensionContext): {
 		}
 		const [deepseekReady, chatgptReady, geminiCaReady, geminiReady, qwenReady, glmState] = await Promise.all([
 			context.secrets.get("deepseekv4.apiKey").then(Boolean),
-			auth.tryReadAsync().then(Boolean),
+			gptReady ? gptReady() : auth.tryReadAsync().then(Boolean),
 			context.secrets.get("llmProvider.gemini.ca.oauthTokens.v1").then(Boolean),
 			context.secrets.get("llmProvider.gemini.apiKey").then(Boolean),
 			qwenNoAuth ? Boolean(qwenEndpoint) : qwenKey ? context.secrets.get(qwenKey).then(Boolean) : false,
@@ -207,6 +208,7 @@ export function registerSetup(context: vscode.ExtensionContext): {
 				{ cmd: "deepseekv4.clearReasoningCache", label: text("Clear cache", "清除缓存") },
 			],
 			chatgpt: [
+				{ cmd: "llmProvider.chatgpt.accounts", label: text("Manage accounts", "管理账号与会话") },
 				{ cmd: "llmProvider.chatgpt.refreshUsage", label: text("Refresh usage", "刷新用量") },
 			],
 			geminiCa: [

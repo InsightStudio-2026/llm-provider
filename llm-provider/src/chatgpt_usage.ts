@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { GptWindow, STALL_MS, type Activity } from './chatgpt_window';
+import type { GptAccounts, GptProfile } from './chatgpt_accounts';
 import type { Transfer } from './chatgpt_continuation';
 import { speedMarkdown, type SpeedSample } from './chatgpt_metrics';
 import { ChatGptAuthManager, defaultAuthFilePath } from "./chatgpt_auth";
@@ -125,8 +126,9 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 	private polling = false;
 	private closing?: Promise<void>;
 
-	constructor(private readonly log?: (message: string) => void, private readonly root?: string) {
-		this.item = createSourceStatusItem("gpt", 97);
+	constructor(private readonly log?: (message: string) => void, private readonly root?: string,
+		private readonly profile?: { accounts: GptAccounts; entry: GptProfile; item: vscode.StatusBarItem; repaint(): void }) {
+		this.item = profile?.item ?? createSourceStatusItem("gpt", 97);
 		this.item.command = REFRESH_CHATGPT_USAGE_COMMAND;
 		this.auth = new ChatGptAuthManager({
 			authPath: () =>
@@ -136,16 +138,17 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 			log: log ?? (() => {}),
 		});
 		this.render();
-		if (root) {
+		if (root && !profile) {
 			this.timer = setInterval(() => void this.sync(), 5_000);
 			void this.sync();
 		}
 	}
 
 	private selectAccount() {
-		let auth;
-		try { auth = this.auth.tryRead(); } catch { return false; }
-		const account = auth?.accountId;
+		let account: string | undefined;
+		try {
+			account = this.profile ? this.profile.accounts.inspect(this.profile.entry).identity : this.auth.tryRead()?.accountId;
+		} catch { /* Missing or changed credentials must clear the previous summary. */ }
 		if (this.account !== account) {
 			void this.stats.close();
 			this.account = account;
@@ -153,8 +156,12 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 			this.lastError = undefined;
 			this.stats = new GptWindow(this.root, account ?? '', this.log);
 		}
-		return !!auth;
+		return account !== undefined;
 	}
+
+	get quota() { return this.summary; }
+	get error() { return this.lastError; }
+	get identity() { return this.account; }
 
 	async sync() {
 		if (this.closing || this.polling) { return; }
@@ -201,15 +208,15 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 	}
 
 	async refresh(): Promise<void> {
-		const snap = this.auth.tryRead();
-		if (!snap) {
+		if (!this.selectAccount()) {
 			this.summary = undefined;
-			this.lastError = "未检测到 ~/.codex/auth.json 登录凭证";
+			this.lastError = '登录凭据缺失或身份与挂载记录不符';
 			this.render();
 			return;
 		}
+		const expected = this.account;
 		try {
-			const resolved = await this.auth.ensureFreshAsync();
+			const resolved = this.profile ? await this.profile.accounts.fresh(this.profile.entry) : await this.auth.ensureFreshAsync();
 			const headers: Record<string, string> = {
 				Authorization: `Bearer ${resolved.token}`,
 				Accept: "application/json",
@@ -227,11 +234,12 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 				throw new Error(`HTTP ${response.status}`);
 			}
 			const body = await response.json();
-			if (this.closing || !this.selectAccount() || resolved.accountId !== this.account) { return; }
+			if (this.closing || !this.selectAccount() || expected !== this.account || (!this.profile && resolved.accountId !== this.account)) { return; }
 			this.summary = parseChatGptUsage(body);
 			this.lastError = undefined;
 		} catch (error) {
-			this.lastError = error instanceof Error ? error.message : String(error);
+			if (this.closing || !this.selectAccount() || expected !== this.account) { return; }
+			this.lastError = error instanceof Error && /^HTTP [0-9]{3}$/.test(error.message) ? error.message : '请检查订阅登录和网络';
 			this.log?.(`[chatgpt] usage fetch failed: ${this.lastError}`);
 		}
 		this.render();
@@ -264,6 +272,7 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 		}
 		this.item.tooltip = this.buildTooltip(hasAuth, totals);
 		this.item.show();
+		this.profile?.repaint();
 	}
 
 	private buildTooltip(hasAuth: boolean, totals: ReturnType<GptWindow['read']>): vscode.MarkdownString {
@@ -274,7 +283,7 @@ export class ChatGptStatusTracker implements vscode.Disposable {
 
 		md.appendMarkdown(`### $(hubot) ChatGPT 订阅额度 &nbsp; [$(refresh) 刷新](command:${REFRESH_CHATGPT_USAGE_COMMAND})\n\n`);
 		if (!hasAuth) {
-			md.appendMarkdown("未检测到 `~/.codex/auth.json` 登录凭证。请先通过 Codex 桌面端或 `codex login` 登录。\n");
+			md.appendMarkdown(this.profile ? '此账号登录缺失或身份有变化。请检查挂载的 Codex 目录。\n' : '未检测到本机 Codex 登录凭证，请先登录。\n');
 			return md;
 		}
 		if (this.summary?.planType) {

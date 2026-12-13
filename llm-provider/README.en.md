@@ -21,6 +21,12 @@ Command titles and native settings descriptions are Chinese by default, includin
 
 Qwen, GLM and Gemini switches require a window reload because they change the registered picker catalog. Their management commands remain available while disabled.
 
+## GPT accounts and conversation bindings
+
+Open **GPT：管理订阅账号和会话绑定** in the Command Palette or use the account link in the GPT quota tab. The built-in profile follows `CODEX_HOME` or the user-level auth and catalog paths, never repository settings. Add a login through the official Codex CLI in a trusted local window, or mount an existing trusted Codex home with file-based subscription auth. Keyring-only logins are not readable. On Windows, new profiles live under `%LOCALAPPDATA%\llm-provider\codex-homes`. Treat these directories like passwords.
+
+Changing the default affects new conversations across windows in the same VS Code profile. Viewing another profile's quota does not switch routing. Send a request on the original account before switching to bind an older chat. Stop the agent before rebinding; check the timestamp, model and `[gpt.account] session=` short code. Rebinding can send the entire history and attachments to the target account. With multiple profiles, requests without a conversation ID fail closed. A missing entitlement or exhausted quota never triggers account rotation. Unmounting retains the login and blocks its old bindings until explicitly reassigned. Only separately managed logins offer confirmed logout.
+
 ## GPT transport
 
 Choose **Ultra** in the reasoning picker on models that advertise it. Ultra maps to the catalog's multi-agent effort and encourages the main agent to delegate independent work when permitted and supported by the host. It does not force delegation, select a child model, or imply Fast speed. Parallel work can consume additional quota.

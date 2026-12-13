@@ -1419,6 +1419,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		let failed = false;
 		let imageBytes = 0, sentImages = 0;
 		let route: Route | undefined;
+		let selection: import('./chatgpt_accounts').GptSelection | undefined;
 		// Capture-progress wraps the host progress so that we can both:
 		//   (a) catch errors from progress.report (host-side issues), and
 		//   (b) accumulate emitted text / tool calls into the per-turn ctx
@@ -1452,9 +1453,13 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			},
 		};
 		try {
-			const variant = await this.backend.findVariant(model.id);
+			const rawId = options.modelOptions?._conversationId;
+			selection = await this.backend.openAccount?.(model.id, rawId, messages.some(m =>
+				m.role === vscode.LanguageModelChatMessageRole.Assistant || m.content?.some(isToolResultPart)));
+			const conversation = selection ? selection.conversationId : rawId;
+			const variant = selection?.variant ?? await this.backend.findVariant(model.id);
 			if (!variant) { throw new Error(`Unknown ${this.backend.displayName} model variant: ${model.id}`); }
-			const auth = await this.backend.getAuth(true, variant);
+			const auth = selection?.auth ?? await this.backend.getAuth(true, variant);
 			if (!auth) {
 				// Semantic error type (F-6): the host drives retry/prompt UX
 				// off LanguageModelError categories; a bare Error degrades to
@@ -1475,9 +1480,13 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				});
 			}
 			const isRealTurn = isReportableContextRequest(kind);
+			const configured = extractModelConfiguration(options);
+			if (selection && !variant.ultraEffort && (options.modelOptions?.reasoningEffort ?? configured?.reasoningEffort) === 'ultra') {
+				throw new Error('绑定的 GPT 账号不支持此模型的 Ultra 模式。请更换推理档或明确改绑。');
+			}
 			const resolvedEffort = this.backend.resolveReasoningEffort(variant, {
 				modelOptions: options.modelOptions as Record<string, unknown> | undefined,
-				modelConfiguration: extractModelConfiguration(options),
+				modelConfiguration: configured,
 				kind,
 			});
 			// DeepSeek plain variants need an explicit Responses disable
@@ -1507,7 +1516,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
             // BEFORE the reasoning fingerprint so the (deterministic) renames
             // stay stable across requests.
             const openaiMessages = reconcileToolPairs(convertMessages(messages));
-            this.backend.noteRequestHistory?.(openaiMessages as unknown as readonly Record<string, unknown>[], options.modelOptions?._conversationId);
+            this.backend.noteRequestHistory?.(openaiMessages as unknown as readonly Record<string, unknown>[], conversation);
             this.log("request.history", {
                 modelId: model.id,
                 count: openaiMessages.length,
@@ -1616,7 +1625,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
             // advertise-side skip in convertTools).
             ctx.wireNameToHost = buildWireNameMap((options.tools ?? []).map((t) => t?.name));
             ctx.hostToolNames = (options.tools ?? []).map((t) => t?.name).filter((n): n is string => typeof n === "string");
-            ctx.conversationId = typeof options.modelOptions?._conversationId === "string" ? options.modelOptions._conversationId : undefined;
+            ctx.conversationId = typeof conversation === "string" ? conversation : undefined;
 
             // The cap counts the ADVERTISED set, not options.tools — since
             // the issue #20 wire-aliasing fix, tool assembly may skip
@@ -1804,7 +1813,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			// inject delegation guidance into title, compaction or child requests.
 			const child = options.modelOptions?.agentId || options.modelOptions?.parentToolCallId || options.modelOptions?.isSubagent;
 			const delegate = ultra && !child && (kind === 'main-agent' || kind === 'background');
-			const finalBody = this.backend.transformRequestBody(requestBody, variant, options.modelOptions?._conversationId, delegate);
+			const finalBody = this.backend.transformRequestBody(requestBody, variant, conversation, delegate);
 			const streamIdleTimeoutMs = this.backend.streamIdleTimeout?.(variant);
 
 			if (auth.configurationId !== undefined && auth.configurationId !== this.backend.configurationId) {
@@ -1856,7 +1865,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				: await send(headers));
 
 			if (response.status === 401 && this.backend.onAuthFailure) {
-				const recovered = await this.backend.onAuthFailure();
+				const recovered = selection ? await selection.recover() : await this.backend.onAuthFailure();
 				if (recovered) {
 					void response.body?.cancel().catch(() => {});
 					if (token.isCancellationRequested) { throw new DOMException('Aborted', 'AbortError'); }
@@ -1956,7 +1965,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 					transport: transfer?.route === 'delta' ? 'WS 增量' : transfer?.route === 'full' ? 'WS 全量' : 'HTTP',
 				};
 				this.log('gpt.speed', sample);
-				this.backend.recordSpeed?.(requestAuth.accountId ?? '', sample);
+				this.backend.recordSpeed?.(requestAuth.statsKey ?? requestAuth.accountId ?? '', sample);
 			}
 			if (!usage && isRealTurn) { this.backend.recordEstimatedUsage?.(variant, auth, inputTokenCount, ctx.emittedText, ctx.reasoning); }
 			if (usage) {
@@ -2110,6 +2119,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			cancelSub?.dispose();
 			route?.finish();
 			ctx.progress?.finish(failed ? 'failed' : 'completed');
+			selection?.release();
 		}
 	}
 

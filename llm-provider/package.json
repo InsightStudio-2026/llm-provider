@@ -3,7 +3,7 @@
   "publisher": "InsightStudio-2026",
   "displayName": "LLM Provider",
   "description": "在 GitHub Copilot Chat 中使用 DeepSeek V4、ChatGPT，以及可选的 Qwen 国内 Token 套餐和 GLM 国内 Coding 套餐模型。",
-  "version": "1.5.100",
+  "version": "1.5.101",
   "icon": "assets/icon.png",
   "author": {
     "name": "Insight Studio",
@@ -61,6 +61,10 @@
       }
     ],
     "commands": [
+      {
+        "command": "llmProvider.chatgpt.accounts",
+        "title": "GPT：管理订阅账号和会话绑定"
+      },
       {
         "command": "llmProvider.setup",
         "title": "%llmProvider.setup.title%"
@@ -1004,12 +1008,12 @@
         "llmProvider.chatgpt.authFilePath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "自定义 Codex `auth.json` 凭据文件路径。留空时使用 `$CODEX_HOME/auth.json`，默认目录为 `~/.codex`。"
+          "markdownDescription": "本机 Codex 的 `auth.json` 凭据文件绝对路径（仅用户设置）。留空时使用 `$CODEX_HOME/auth.json`，默认目录为 `~/.codex`。多账号请使用「GPT：管理订阅账号和会话绑定」。"
         },
         "llmProvider.chatgpt.modelsCachePath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "自定义 Codex `models_cache.json` 模型目录文件路径。留空时使用 `$CODEX_HOME/models_cache.json`。"
+          "markdownDescription": "本机 Codex 的 `models_cache.json` 模型目录文件绝对路径（仅用户设置）。留空时使用 `$CODEX_HOME/models_cache.json`。独立账号分别使用各自的模型目录。"
         },
         "llmProvider.chatgpt.originator": {
           "type": "string",

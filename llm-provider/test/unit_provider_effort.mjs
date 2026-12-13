@@ -63,6 +63,7 @@ async function mockFetch(url, init) {
 			pull(c) { c.error(new TypeError('terminated', { cause: { code: 'ECONNRESET' } })); },
 		}), { headers: { 'x-codex-turn-state': 'same-turn' } });
 	}
+	if (streamMode === 'account-401' && sent.length === 1) return new Response(null, {status: 401});
 	if (streamMode === 'pending-body') return new Response(new ReadableStream({}));
 	let sse = url.endsWith("/responses")
 		? 'data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
@@ -208,7 +209,7 @@ async function request(backend, variant, kind, options, extraMessages, ws = fals
 			{ isCancellationRequested: false, onCancellationRequested: disposable },
 		);
 		assert.equal(resolutions, 1, "resolve exactly once");
-		assert.equal(sent.length, ws ? 0 : streamMode === 'drop-before' ? 2 : 1, 'unexpected number of POSTs');
+		assert.equal(sent.length, ws ? 0 : ['drop-before', 'account-401'].includes(streamMode) ? 2 : 1, 'unexpected number of POSTs');
 		if (!fixtureEvents && !ws) assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
 		return { body: sent[0]?.body, snapshot: provider.contextUsage.getSnapshot(), parts, logs };
 	} finally {
@@ -300,6 +301,29 @@ await check('Only terminal service_tier confirms speed, independently of token u
 		await request(b, astra, 'chat-title', {});
 		assert.equal(samples.length, 5);
 	} finally { fixtureEvents = undefined; b.dispose(); }
+});
+await check('account selection pins model, retry credentials, cache namespace and telemetry, and releases on failure', async () => {
+	let released = 0;
+	const stats = [];
+	const b = createChatGptDescriptor({ log() {}, onSpeed: key => stats.push(key), onUsage: (_, key) => stats.push(key) });
+	const options = { modelOptions: { _conversationId: 'thread' } };
+	const auth = { accountId: 'workspace', token: 'original', statsKey: 'profile-a' };
+	const routed = { ...b, async openAccount(id, conversation, history) {
+		assert.equal(id, astra.id); assert.equal(conversation, 'thread'); assert.ok(history);
+		return { variant: { ...astra, defaultReasoningLevel: 'low' }, auth, conversationId: 'scoped-thread',
+			recover: async () => ({ ...auth, token: 'renewed' }), release: () => { released++; } };
+	}, getAuth() { throw Error('used global auth'); }, onAuthFailure() { throw Error('used global retry'); } };
+	try {
+		streamMode = 'account-401'; responsesUsage = { input_tokens: 200, output_tokens: 10 };
+		const { body } = await request(routed, astra, 'main-agent', options);
+		assert.equal(body.reasoning.effort, 'low');
+		assert.deepEqual(sent.map(r => r.headers.Authorization), ['Bearer original','Bearer renewed']);
+		assert.equal(body.prompt_cache_key, load('chatgpt_cache').conversationCacheKey('scoped-thread'));
+		assert.ok(sent.every(r => r.headers['session-id'] === body.prompt_cache_key));
+		assert.deepEqual(stats, ['profile-a','profile-a']); assert.equal(released, 1);
+		await assert.rejects(request(routed, astra, 'main-agent', { ...options, modelConfiguration: { reasoningEffort:'ultra' } }), /Ultra/);
+		assert.equal(sent.length, 0); assert.equal(released, 2);
+	} finally { streamMode = 'normal'; responsesUsage = undefined; b.dispose(); }
 });
 await check("GPT routing key is stable across turns, isolated across conversations and optional", async () => {
 	const wire = async id => (await request(gpt, astra, 'main-agent', { modelOptions: { _conversationId: id } })).body;
