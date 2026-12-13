@@ -22,7 +22,7 @@ import {
 import type { BackendDescriptor, HeadersRequestContext } from "./backend";
 import type { GptProgress } from './chatgpt_progress';
 import { kindBits, reportedTier, type SpeedSample, type Tier } from './chatgpt_metrics';
-import { CODEX_RESPONSES, GptHttpRequest } from './chatgpt_http';
+import { CODEX_RESPONSES, GptHttpRequest, quotaFailure } from './chatgpt_http';
 import type { Route } from './chatgpt_routes';
 import { wellFormedJsonStringify } from "./well_formed";
 import { fetchWithRetry } from "./transport";
@@ -1393,7 +1393,9 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		progress: Progress<LanguageModelResponsePart>,
 		token: CancellationToken,
 		cancel: () => void,
+		reassigned = false,
 	): Promise<void> {
+		const original = messages;
 		// Per-call state — replaces the old instance-field-as-scratchpad
 		// approach so concurrent provideLanguageModelChatResponse invocations
 		// can't corrupt each other's tool-call buffers or reasoning capture.
@@ -1455,7 +1457,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		try {
 			const rawId = options.modelOptions?._conversationId;
 			selection = await this.backend.openAccount?.(model.id, rawId, messages.some(m =>
-				m.role === vscode.LanguageModelChatMessageRole.Assistant || m.content?.some(isToolResultPart)));
+				m.role === vscode.LanguageModelChatMessageRole.Assistant || m.content?.some(isToolResultPart)), () => token.isCancellationRequested);
 			const conversation = selection ? selection.conversationId : rawId;
 			const variant = selection?.variant ?? await this.backend.findVariant(model.id);
 			if (!variant) { throw new Error(`Unknown ${this.backend.displayName} model variant: ${model.id}`); }
@@ -1879,6 +1881,20 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 					response = await send(currentHeaders);
 				}
 			}
+			if (selection?.binding && !reassigned && isRealTurn && this.backend.resolveQuota && [402, 429].includes(response.status)) {
+				const reason = quotaFailure(await response.clone().text());
+				if (reason) {
+					void response.body?.cancel().catch(() => {});
+					cancelSub?.dispose(); cancelSub = undefined;
+					route?.finish(); route = undefined;
+					ctx.progress?.finish('failed');
+					const rejected = selection;
+					selection = undefined;
+					rejected.release();
+					await this.backend.resolveQuota(rejected, reason, () => token.isCancellationRequested);
+					return this.performChatResponse(model, original, options, progress, token, cancel, true);
+				}
+			}
 			const consume = async (response: Response): Promise<DSUsage | undefined> => {
 				if (!response.ok) {
 					const errorText = await response.text();
@@ -2106,6 +2122,9 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			}
 		} catch (err) {
 			failed = true;
+			if (this.backend.openAccount && err instanceof DOMException && err.name === 'AbortError' && !token.isCancellationRequested && err.message === '已取消账号切换') {
+				throw new vscode.CancellationError();
+			}
 			if (token.isCancellationRequested) {
 				throw new DOMException(this._disposed ? 'Extension host shutting down' : 'Aborted', 'AbortError');
 			}
@@ -2610,6 +2629,10 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 							// `response.failed` restates; throwing on the first one
 							// is correct and ends the loop promptly.
 							const failure = extractResponsesStreamFailure(type, evt);
+							if (this.backend.vendor === 'insight-codex') {
+								const limit = quotaFailure(evt.response ?? evt);
+								if (limit) { throw vscode.LanguageModelError.Blocked(limit + '。请在 GPT 面板查看账号；不会重放已开始的回复。'); }
+							}
 							this.log("responses.failed", {
 								event: type,
 								code: failure?.code,

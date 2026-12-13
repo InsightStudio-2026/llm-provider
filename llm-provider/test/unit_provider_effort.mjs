@@ -64,6 +64,7 @@ async function mockFetch(url, init) {
 		}), { headers: { 'x-codex-turn-state': 'same-turn' } });
 	}
 	if (streamMode === 'account-401' && sent.length === 1) return new Response(null, {status: 401});
+	if (streamMode === 'account-quota' && sent.length === 1) return Response.json({error:{type:'usage_limit_reached'}},{status:429});
 	if (streamMode === 'pending-body') return new Response(new ReadableStream({}));
 	let sse = url.endsWith("/responses")
 		? 'data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
@@ -208,8 +209,8 @@ async function request(backend, variant, kind, options, extraMessages, ws = fals
 			{ report: (part) => parts.push(part) },
 			{ isCancellationRequested: false, onCancellationRequested: disposable },
 		);
-		assert.equal(resolutions, 1, "resolve exactly once");
-		assert.equal(sent.length, ws ? 0 : ['drop-before', 'account-401'].includes(streamMode) ? 2 : 1, 'unexpected number of POSTs');
+		assert.equal(resolutions, streamMode === 'account-quota' ? 2 : 1, 'resolve once per account');
+		assert.equal(sent.length, ws ? 0 : ['drop-before', 'account-401', 'account-quota'].includes(streamMode) ? 2 : 1, 'unexpected number of POSTs');
 		if (!fixtureEvents && !ws) assert.ok(parts.some((part) => part.value === "ok"), "real stream handler emitted reply");
 		return { body: sent[0]?.body, snapshot: provider.contextUsage.getSnapshot(), parts, logs };
 	} finally {
@@ -324,6 +325,21 @@ await check('account selection pins model, retry credentials, cache namespace an
 		await assert.rejects(request(routed, astra, 'main-agent', { ...options, modelConfiguration: { reasoningEffort:'ultra' } }), /Ultra/);
 		assert.equal(sent.length, 0); assert.equal(released, 2);
 	} finally { streamMode = 'normal'; responsesUsage = undefined; b.dispose(); }
+});
+await check('explicit quota rejection only continues after confirmation with new headers and cache scope', async () => {
+	let active = 'A', released = 0;
+	const b = { ...gpt, async openAccount() {
+		return { binding: {}, auth: { token: active, accountId: active }, variant: astra, conversationId: 'scope-' + active, release: () => released++ };
+	}, async resolveQuota(_, reason) {
+		assert.match(reason, /额度已用尽/); assert.equal(sent.length, 1); assert.equal(released, 1); active = 'B';
+	} };
+	try {
+		streamMode = 'account-quota';
+		await request(b, astra, 'main-agent', { modelOptions: { _conversationId: 'thread' } });
+		assert.deepEqual(sent.map(r => r.headers.Authorization), ['Bearer A', 'Bearer B']);
+		assert.notEqual(sent[0].body.prompt_cache_key, sent[1].body.prompt_cache_key);
+		assert.equal(released, 2);
+	} finally { streamMode = 'normal'; }
 });
 await check("GPT routing key is stable across turns, isolated across conversations and optional", async () => {
 	const wire = async id => (await request(gpt, astra, 'main-agent', { modelOptions: { _conversationId: id } })).body;

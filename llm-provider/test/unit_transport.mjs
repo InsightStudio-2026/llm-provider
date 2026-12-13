@@ -44,6 +44,11 @@ assert.equal(
 			assert.ok(logs.some(line => line.includes('HTTP_415')));
 		}
 		calls.length = 0;
+		globalThis.fetch = async () => { calls.push('quota'); return Response.json({ detail: { type: 'usage_limit_reached' } }, {status: 429}); };
+		assert.equal((await (await send(network)).json()).detail.type, 'usage_limit_reached');
+		assert.deepEqual(calls, ['quota']);
+		calls.length = 0;
+		globalThis.fetch = async (_, init) => { calls.push(init); return new Response(null, { status: 200 }); };
 		const offline = new GptNetwork(() => false, 35);
 		await assert.rejects(send(offline), /recovery wait expired/);
 		const controller = new AbortController();

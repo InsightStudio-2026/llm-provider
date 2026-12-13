@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { GptAccounts, LOCAL, validLabel, type GptProfile } from './chatgpt_accounts';
+import { GptAccounts, LOCAL, validLabel, type GptProfile, type AccountIssue } from './chatgpt_accounts';
 import { defaultCodexHome } from './chatgpt_catalog';
 import { CodexLoginError, createCodexHome, runCodex } from './chatgpt_login';
 import { ChatGptStatusTracker, REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST } from './chatgpt_usage';
@@ -29,7 +29,9 @@ export function openAccounts(root: string, log: (message: string) => void) {
 function summary(card: Card) {
 	const { quota, error } = card.tracker;
 	const plan = quota?.planType?.match(/^[a-z0-9_-]{1,32}$/i)?.[0].toUpperCase();
-	return [plan, card.item.text.replace('$(hubot) GPT ', ''), error ? '刷新失败' : ''].filter(Boolean).join(' · ');
+	const low = [quota?.primaryWindow, quota?.secondaryWindow].some(w => w && w.remainingPercent < 20);
+	const status = error ? '数据未更新' : quota?.limitReached ? '额度已用尽' : low ? '额度偏低' : '';
+	return [plan, card.item.text.replace('$(hubot) GPT ', ''), status].filter(Boolean).join(' · ');
 }
 
 /** One visible GPT tab, independent writers even when old conversations run on a non-default account. */
@@ -45,10 +47,39 @@ export class GptAccountPanel {
 
 	constructor(private readonly accounts: GptAccounts, private readonly root: string, private readonly log: (line: string) => void) {
 		this.item.command = MANAGE_GPT;
+		accounts.choose = issue => this.choose(issue);
 		this.stop = accounts.onChange(() => this.reconcile());
 		this.reconcile();
 		this.timer = setInterval(() => void this.sync(), 5000);
 		void this.sync();
+	}
+
+	private distinct() {
+		const seen = new Set<string>();
+		return this.cards.filter(c => {
+			const id = c.tracker.identity;
+			if (!id) { return true; }
+			if (seen.has(id)) { return false; }
+			seen.add(id); return true;
+		});
+	}
+
+	private async choose({ reason, model, targets, key }: AccountIssue) {
+		this.accounts.poll();
+		const options = targets.map(target => ({ target, card: this.cards.find(c => c.entry.id === target.profile.id) }));
+		await Promise.all(options.map(async ({card}) => {
+			if (card && Date.now() - (card.tracker.quota?.fetchedAt ?? 0) > 60_000) { await card.tracker.refresh(); }
+		}));
+		const available = options.filter(({ card }) => !card || card.tracker.error || !card.tracker.quota?.limitReached);
+		if (!available.length) {
+			const open = '管理账号';
+			if (await vscode.window.showWarningMessage(reason + '。暂无其他可用登录，请恢复原登录、添加账号或等待额度重置。', open) === open) { void this.manage(); }
+			return;
+		}
+		const actions = available.map(({ target, card }) => '使用「' + target.profile.label + '」继续' + (card ? ' · ' + summary(card) : ''));
+		const choice = await vscode.window.showWarningMessage(reason + ' · ' + model, { modal: true,
+			detail: '仅切换本次对话（' + key.slice(0, 10) + '），不改变默认账号。继续会向所选账号发送历史消息、附件和工具结果。' }, ...actions);
+		return choice ? available[actions.indexOf(choice)]?.target : undefined;
 	}
 
 	private reconcile() {
@@ -82,7 +113,9 @@ export class GptAccountPanel {
 		md.isTrusted = { enabledCommands: [MANAGE_GPT, REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST] };
 		md.appendMarkdown(`[$(account) 管理账号与会话](command:${MANAGE_GPT})\n\n`);
 		if (this.cards.length > 1) {
-			for (const row of this.cards) {
+					const distinct = this.distinct();
+					if (distinct.length < this.cards.length) { md.appendMarkdown('同一登录已合并显示 · 高级管理可查看各目录\n\n'); }
+					for (const row of distinct) {
 				const alias = row.entry.label.replace(/_/g, '\\_');
 				md.appendMarkdown(`${row === card ? '$(eye) ' : ''}**${alias}**${row === this.cards[0] ? '（新会话默认）' : ''} · ${summary(row)}\n\n`);
 			}
@@ -218,18 +251,27 @@ export class GptAccountPanel {
 		this.editing = true;
 		try {
 			this.accounts.poll();
-			const items: Choice[] = this.cards.map((c, i) => {
+			const items: Choice[] = this.distinct().map((c, i) => {
 				const quota = c.tracker.quota;
 				const resets = [quota?.primaryWindow, quota?.secondaryWindow].flatMap(w => w?.resetAtMs ? [new Date(w.resetAtMs).toLocaleString()] : []);
 				return { label: `${i ? '$(account)' : '$(check)'} ${c.entry.label}`, description: `${i ? '' : '新会话默认 · '}${summary(c)}`,
 					detail: `${this.accounts.catalog(c.entry).entries.length} 个模型条目${resets.length ? ' · 重置：' + resets.join(' / ') : ''}`,
-					run: () => this.manageCard(c) };
+					run: async () => {
+						if (i) { this.accounts.select(c.entry.id); this.accounts.poll(); }
+						this.viewed = c.entry.id; this.render();
+						void vscode.window.showInformationMessage('新会话默认：' + c.entry.label + '。已绑定对话不变。');
+						await c.tracker.refresh();
+					} };
 			});
 			items.push({ label: '$(add) 添加账号 · 官方浏览器登录', run: () => this.add(true) },
-				{ label: '$(folder-opened) 挂载已有 Codex 目录', run: () => this.add(false) },
-				{ label: '$(link) 查看或改绑最近会话', run: () => this.bindings() },
-				{ label: '$(refresh) 刷新所有账号额度', run: async () => { await Promise.all(this.cards.map(c => c.tracker.refresh())); } });
-			const picked = await vscode.window.showQuickPick(items, { title: 'GPT · 订阅账号与会话绑定', placeHolder: '选择账号以查看统计、设为默认或管理登录' });
+				{ label: '$(gear) 高级管理 · 统计、挂载、改绑与退出', run: async () => {
+					const more: Choice[] = this.cards.map(c => ({ label: c.entry.label, description: c.entry.id === LOCAL ? '本机 Codex' : '独立目录', run: () => this.manageCard(c) }));
+					more.push({ label: '$(folder-opened) 挂载已有 Codex 目录', run: () => this.add(false) },
+						{ label: '$(link) 查看或改绑最近会话', run: () => this.bindings() });
+					await (await vscode.window.showQuickPick(more, { title: '高级管理 · 选择账号查看统计或管理登录' }))?.run();
+				} },
+				{ label: '$(refresh) 刷新所有账号额度', run: async () => { await Promise.all(this.distinct().map(c => c.tracker.refresh())); } });
+			const picked = await vscode.window.showQuickPick(items, { title: 'GPT · 订阅账号与会话绑定', placeHolder: '点击账号直接设为新会话默认 · 同一身份只显示一次' });
 			await picked?.run();
 			this.accounts.poll();
 		} catch (err) {
@@ -240,6 +282,7 @@ export class GptAccountPanel {
 
 	shutdown() {
 		if (!this.closing) {
+			this.accounts.choose = undefined;
 			this.shutdownSignal.abort(); clearInterval(this.timer); this.stop();
 			this.closing = Promise.all(this.cards.map(c => c.tracker.shutdown())).then(() => this.item.dispose());
 		}

@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.102] - 2026-12-13
+
+- Recover the same identity across mounted homes, deduplicate the picker and select the default directly.
+- Offer in-request confirmation on identity loss or explicit HTTP quota rejection. Never rotate accounts on transient throttling or replay a started stream.
+
 ## [1.5.101] - 2026-12-13
 
 - Manage multiple GPT subscriptions through separate official CLI logins or mounted Codex homes. Inspect quotas, cache hits and throughput per account.

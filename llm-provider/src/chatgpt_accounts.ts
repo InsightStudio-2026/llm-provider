@@ -17,7 +17,10 @@ export interface GptProfile {
 	identity?: string;
 }
 export interface Binding { key: string; profile: string; model: string; stamp: number; generation: string; active: number }
+export interface Destination { profile: GptProfile; identity: string }
+export interface AccountIssue { reason: string; model: string; key: string; targets: Destination[] }
 export interface GptSelection {
+	binding?: Binding;
 	variant: CatalogEntry;
 	auth: AuthMaterial;
 	conversationId?: string;
@@ -56,6 +59,8 @@ export class GptAccounts {
 	private readonly readers = new Map<string, ReturnType<typeof createCatalogReader>>();
 	private readonly owner = randomUUID();
 	private closed = false;
+	choose?: (issue: AccountIssue) => Promise<Destination | undefined>;
+	private readonly pending = new Map<string, Promise<void>>();
 	private readonly listeners = new Set<() => void>();
 	private lastProfiles = '';
 
@@ -299,32 +304,83 @@ export class GptAccounts {
 		} finally { release(); }
 	}
 
-	async open(model: string, conversation: unknown, history: boolean): Promise<GptSelection> {
+	destinations(model?: string, exclude?: string) {
+		const unique = new Map<string, Destination>();
+		for (const profile of this.profiles()) {
+			try {
+				const { identity } = this.inspect(profile);
+				if (identity === exclude || unique.has(identity)) { continue; }
+				if (model && !this.catalog(profile).entries.some(e => e.id === model)) { continue; }
+				unique.set(identity, { profile, identity });
+			} catch { /* Exclude unreadable or replaced logins. */ }
+		}
+		return [...unique.values()];
+	}
+
+	async resolve(binding: Binding, reason: string, cancelled: () => boolean, exclude?: string) {
+		const choose = this.choose;
+		if (!choose) { throw new Error(reason); }
+		const current = this.pending.get(binding.key);
+		if (current) { return current; }
+		const prompt = async () => {
+			const targets = this.destinations(binding.model, exclude);
+			const target = await choose({ key: binding.key, model: binding.model, reason, targets });
+			if (!target || !targets.includes(target) || cancelled() || this.closed) { throw new DOMException('已取消账号切换', 'AbortError'); }
+			this.rebind(binding, target.profile.id, target.identity);
+		};
+		const result = prompt().finally(() => this.pending.delete(binding.key));
+		this.pending.set(binding.key, result);
+		return result;
+	}
+
+	async open(model: string, conversation: unknown, history: boolean, cancelled = () => false, prompted = false): Promise<GptSelection> {
 		const key = conversationCacheKey(conversation);
+		if (key && this.pending.has(key)) { await this.pending.get(key); }
+		if (cancelled()) { throw new DOMException('Cancelled', 'AbortError'); }
 		const selection = this.transaction(() => {
 			const previous = key ? this.db.prepare('SELECT * FROM bindings WHERE key=?').get(key) : undefined;
 			const [selected, ...others] = this.profiles();
 			if (!key && others.length) { throw new Error('宿主未提供会话标识，无法安全选择 GPT 账号。请使用支持会话标识的聊天入口。'); }
-			const p = previous ? [selected, ...others].find(entry => entry.id === previous.profile) : selected;
-			// Even an old, blocked conversation must become selectable again in the recent list.
-			if (key && previous) { this.db.prepare('UPDATE bindings SET stamp=? WHERE key=?').run(Date.now(), key); }
-			if (!p) { return new Error(`会话 ${key?.slice(0, 10)} 的原绑定不可用或已移除。请明确改绑至目标账号。`); }
+			let p = previous ? [selected, ...others].find(entry => entry.id === previous.profile) : selected;
+			const stamp = Math.max(Date.now(), Number(previous?.stamp ?? 0) + 1);
+			const generation = previous ? String(previous.generation) : '';
+			if (previous && key) {
+				let current: string | undefined;
+				try { if (p) { current = this.inspect(p).identity; } } catch { /* Check other homes. */ }
+				if (current !== previous.identity) {
+					const match = previous.profile !== 'unbound' && this.destinations().find(d => d.identity === previous.identity && this.catalog(d.profile).entries.some(e => e.id === model));
+					if (match) {
+						p = match.profile;
+						this.db.prepare('UPDATE bindings SET profile=? WHERE key=?').run(p.id, key);
+					} else {
+						this.db.prepare('UPDATE bindings SET stamp=? WHERE key=?').run(stamp, key);
+						const reason = previous.profile === 'unbound' ? '旧对话尚未选择账号' : !p ? '原账号已移除' : '原登录身份已变化或已退出';
+						return { issue: reason, binding: { key, model, stamp, generation, profile: String(previous.profile), active: 0 } };
+					}
+				}
+			}
+			if (!p) { throw new Error('GPT 账号不可用'); }
 			let identity: string;
 			try { identity = this.inspect(p).identity; }
 			catch (err) { return err instanceof Error ? err : new Error('无法验证订阅身份。'); }
-			if (previous && previous.identity !== identity) { return new Error(`会话 ${key?.slice(0, 10)} 的原登录身份已变化。请先明确改绑。`); }
-			const generation = previous ? String(previous.generation) : '';
+			if (previous && previous.identity !== identity) { throw new Error('登录正在变化，请稍后重试。'); }
 			if (key) {
 				// History predating the registry has no provable owner after a switch.
 				const pending = !previous && history && selected.id !== LOCAL;
 				this.db.prepare(`INSERT INTO bindings VALUES (?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET stamp=excluded.stamp,model=excluded.model`)
-					.run(key, pending ? 'unbound' : p.id, identity, model, Date.now(), generation);
-				if (pending) { return undefined; }
+					.run(key, pending ? 'unbound' : p.id, identity, model, stamp, generation);
+				if (pending) { return { issue: '会话含未绑定历史', binding: { key, model, stamp, generation, profile: 'unbound', active: 0 } }; }
 			}
-			return { p, identity, generation, release: this.lease(p.id, key) };
+			const binding = key ? { key, model, stamp, generation, profile: p.id, active: 0 } : undefined;
+			return { p, identity, generation, binding, release: this.lease(p.id, key) };
 		});
 		if (selection instanceof Error) { throw selection; }
-		if (!selection) { throw new Error(`会话 ${key?.slice(0, 10)} 含未绑定历史，请在「管理 GPT 账号」确认目标账号。`); }
+		if (selection.issue && selection.binding) {
+			if (prompted) { throw new Error('确认期间登录发生变化，请重新选择。'); }
+			await this.resolve(selection.binding, selection.issue, cancelled);
+			return this.open(model, conversation, history, cancelled, true);
+		}
+		if (!selection.p) { throw new Error('无法选择 GPT 账号'); }
 		const { p, identity, generation, release } = selection;
 		try {
 			const variant = this.catalog(p).entries.find(v => v.id === model);
@@ -337,7 +393,7 @@ export class GptAccounts {
 			const auth = material(await manager.ensureFreshAsync());
 			const conversationId = key ? `${identity}:${generation}:${conversation}` : undefined;
 			this.options.log(`[gpt.account] session=${key?.slice(0, 10) ?? 'none'} profile=${p.id.slice(0, 8)}`);
-			return { variant, auth, conversationId, release, recover: async () => {
+			return { variant, auth, conversationId, binding: selection.binding, release, recover: async () => {
 				const next = await manager.recoverFrom401Async();
 				return next ? material(next) : undefined;
 			} };

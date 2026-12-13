@@ -6,6 +6,16 @@ import { honorRetryAfter } from './transport';
 import type { GptProgress } from './chatgpt_progress';
 
 export const CODEX_RESPONSES = 'https://chatgpt.com/backend-api/codex/responses';
+export function quotaFailure(value: unknown): string | undefined {
+	if (typeof value === 'string') { try { value = JSON.parse(value); } catch { return; } }
+	if (!value || typeof value !== 'object') { return; }
+	const body = value as Record<string, unknown>;
+	const e = (body.error ?? body.detail ?? body) as Record<string, unknown>;
+	if (![e.code, e.type].some(code => code === 'usage_limit_reached' || code === 'insufficient_quota' || code === 'quota_exceeded')) { return; }
+	const at = typeof e.resets_at === 'number' ? e.resets_at * 1000 : typeof e.resets_in_seconds === 'number' ? Date.now() + e.resets_in_seconds * 1000 : 0;
+	return '当前账号额度已用尽' + (at > Date.now() && at < 8640000000000000 ? '，预计恢复：' + new Date(at).toLocaleString() : '');
+}
+
 const MAX_ATTEMPTS = 3;
 const MIN_COMPRESS = 256 * 1024;
 
@@ -156,8 +166,14 @@ export class GptHttpRequest {
 			if (this.attempt === MAX_ATTEMPTS || !(response.status === 429 || response.status >= 500 || rejectedEncoding)) {
 				return response;
 			}
-			void response.body?.cancel().catch(() => {});
-			await this.backoff(`HTTP_${response.status}`, response.headers.get('retry-after'));
+			const after = response.headers.get('retry-after');
+			if (response.status === 429) {
+				const text = await response.text();
+				if (quotaFailure(text) || honorRetryAfter(0, after) >= 60_000) {
+					return new Response(text, { status: 429, statusText: response.statusText, headers: response.headers });
+				}
+			} else { void response.body?.cancel().catch(() => {}); }
+			await this.backoff(`HTTP_${response.status}`, after);
 		}
 		throw new Error('ChatGPT HTTP attempt limit reached');
 	}

@@ -219,7 +219,8 @@ export interface BackendDescriptor {
 	 * DeepSeek returns undefined (current behaviour: surface the error).
 	 */
 	onAuthFailure?(): Promise<AuthMaterial | undefined>;
-	openAccount?(model: string, conversation: unknown, history: boolean): Promise<GptSelection>;
+	openAccount?(model: string, conversation: unknown, history: boolean, cancelled: () => boolean): Promise<GptSelection>;
+	resolveQuota?(selection: GptSelection, reason: string, cancelled: () => boolean): Promise<void>;
 
 	// ---- Request ----
 	readonly responsesEndpoint: string;
@@ -862,6 +863,10 @@ export function createChatGptDescriptor(
 	return {
 		vendor: "insight-codex",
 		openAccount: accounts?.open.bind(accounts),
+		resolveQuota: accounts ? async (selection, reason, cancelled) => {
+			if (!selection.binding) { throw vscode.LanguageModelError.Blocked(reason); }
+			await accounts.resolve(selection.binding, reason, cancelled, selection.auth.statsKey);
+		} : undefined,
 		normalizeToolArguments(name, args, hostTools, conversationId) {
 			if (name !== "skill") { return args; }
 			const { skill, server, uri, ...rest } = args;
@@ -1163,7 +1168,7 @@ export function createChatGptDescriptor(
 			}
 			if (status === 429) {
 				void vscode.window.showWarningMessage(
-					`ChatGPT subscription rate limit or quota reached (429). ${summary} The request was not sent again; wait for the window to reset.`,
+					'GPT 请求受限（429）。临时限速不代表订阅额度已用尽，请稍后重试或刷新 GPT 额度。',
 				);
 			}
 		},

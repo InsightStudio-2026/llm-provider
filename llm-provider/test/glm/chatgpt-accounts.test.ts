@@ -118,6 +118,28 @@ describe('GPT shared account registry', () => {
 		expect(host.profiles()[0].id).toBe(LOCAL);
 	});
 
+	it('restores a moved identity without prompting, then asks once for a real identity change', async () => {
+		const host = openHost();
+		const old = await host.open(slug, 'moving', false); old.release();
+		credentials(a, 'new-login'); credentials(b, 'fixture-a');
+		const other = host.mount(b, 'Original');
+		const choose = vi.fn(async issue => issue.targets[0]); host.choose = choose;
+		const same = await host.open(slug, 'moving', true);
+		expect(same.auth.profileId).toBe(other.id); expect(same.conversationId).toBe(old.conversationId);
+		expect(choose).not.toHaveBeenCalled(); same.release(); host.unmount(other.id);
+		const pair = await Promise.all([host.open(slug, 'moving', true), host.open(slug, 'moving', true)]);
+		expect(choose).toHaveBeenCalledOnce();
+		for (const next of pair) { expect(next.auth.profileId).toBe(LOCAL); expect(next.conversationId).not.toBe(old.conversationId); next.release(); }
+	});
+
+	it('deduplicates identical destinations and does not transfer on cancel', async () => {
+		const host = openHost(); const old = await host.open(slug, 'cancel', false); old.release();
+		const other = host.mount(b, 'B'); host.select(other.id); credentials(a, 'fixture-b');
+		host.choose = async issue => { expect(issue.targets.map(t => t.profile.id)).toEqual([other.id]); return undefined; };
+		await expect(host.open(slug, 'cancel', true)).rejects.toMatchObject({name:'AbortError'});
+		expect(host.recent()[0].profile).toBe(LOCAL);
+	});
+
 	it('renders separate quota windows and keeps late A speed samples out of the default B card', async () => {
 		const host = openHost(); const p = host.mount(b, '工作');
 		const first = await host.open(slug, 'session-a', false);
