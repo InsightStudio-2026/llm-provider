@@ -64,6 +64,23 @@ describe('GPT shared account registry', () => {
 		}
 	});
 
+	it('keeps the original model names and mode IDs when only another account lists Astra', () => {
+		const host = openHost();
+		writeFileSync(join(a, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-6.3-astra', display_name: 'Astra',
+			visibility: 'list', supported_reasoning_levels: ['high', 'persistent'], additional_speed_tiers: ['fast'],
+			model_messages: { persistent_instructions: 'fixture' } }] }));
+		const original = host.picker().entries;
+		const other = host.mount(b, 'B');
+		host.select(other.id);
+		const merged = host.picker().entries;
+		for (const mode of original) {
+			expect(merged.find(e => e.id === mode.id)).toEqual({ ...mode, outsideDefaultCatalog: true });
+		}
+		expect(merged.find(e => e.id === slug)?.outsideDefaultCatalog).toBeUndefined();
+		host.select(LOCAL);
+		expect(host.picker().entries.filter(e => e.apiModel === 'gpt-6.3-astra')).toEqual(original);
+	});
+
 	it('requires an explicit rebind for ambiguous histories, unmapped sessions or externally replaced credentials', async () => {
 		const host = openHost();
 		const next = host.mount(b, 'B'); host.select(next.id);

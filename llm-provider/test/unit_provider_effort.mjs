@@ -713,6 +713,25 @@ const persistentAstra = {
 	...astra, id: `${astra.id}-persistent`, persistent: true, configurationSchema: {},
 	persistentInstructions, persistentTurnBudget: persistentBudget,
 };
+await check('picker explains Persistent and catalog availability only on hover, without changing names or effort controls', async () => {
+	const persistent = { ...persistentAstra, displayName: 'Astra ∞ Persistent', outsideDefaultCatalog: true };
+	const provider = new DeepSeekV4ChatModelProvider(
+		{ ...gpt, dispose: undefined, hasAuth: async () => true, catalogWarning: () => undefined, listModels: async () => [astra, persistent] },
+		secrets, 'fixture', { appendLine() {}, info() {}, append() {} }, { get: () => undefined, update: async () => {} }, undefined,
+	);
+	const env = vscode.env;
+	try {
+		for (const language of ['zh-CN', 'en']) {
+			vscode.env = { language };
+			const [base, mode] = await provider.prepareLanguageModelChatInformation({ silent: true }, {});
+			assert.equal(mode.name, persistent.displayName);
+			assert.deepEqual(mode.configurationSchema, {});
+			assert.match(mode.tooltip, language === 'zh-CN' ? /默认账号的目录/ : /default account.s catalog/);
+			assert.match(mode.tooltip, language === 'zh-CN' ? /时间预算/ : /time budget/);
+			assert.doesNotMatch(base.tooltip, /默认账号的目录|时间预算|default account.s catalog|time budget/);
+		}
+	} finally { vscode.env = env; provider.dispose(); }
+});
 await check('persistent wire: disabled effort, catalog instructions, rendered deadline, unchanged contract', async () => {
 	const { body, snapshot } = await request(gpt, persistentAstra, 'main-agent', { modelConfiguration: { reasoningEffort: 'high' } });
 	assert.equal(body.model, astra.apiModel);

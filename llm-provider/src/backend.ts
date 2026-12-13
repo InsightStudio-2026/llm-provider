@@ -91,6 +91,8 @@ export interface CatalogEntry {
 		readonly maxOutputTokens: number;
 	};
 	// ---- GPT extensions (unused by DeepSeek) ----
+	/** Picker hint only. An existing conversation may still be bound to a supporting account. */
+	readonly outsideDefaultCatalog?: boolean;
 	/** Per-model effort enum (models_cache supported_reasoning_levels). */
 	readonly reasoningLevels?: readonly string[];
 	/** Picker-only Ultra maps to this catalog-selected wire effort. */

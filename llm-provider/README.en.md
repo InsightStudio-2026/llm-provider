@@ -33,7 +33,11 @@ Choose **Ultra** in the reasoning picker on models that advertise it. Ultra maps
 
 The GPT tab compares the requested speed with the terminal response's `service_tier` for the last conversation call across windows. Unconfirmed does not mean downgraded. End-to-end rates include waiting; output-phase estimates divide total output tokens by time from first delta to completion and can include reasoning and tool calls. Medians group requests by model, selected effort, and requested speed, not by confirmed service tier.
 
-For GPT models with Fast support, choose **Standard** or **Fast** (higher usage) under **Speed** on the model card. VS Code pairs the standard and `-fast` entries from the same vendor when both are visible. Older hosts may list them separately. **∞ Persistent** remains a separate entry.
+For GPT models with Fast support, choose **Standard** or **Fast** (higher usage) under **Speed** on the model card. VS Code pairs the standard and `-fast` entries from the same vendor when both are visible. Older hosts may list them separately.
+
+**∞ Persistent** uses a time budget instead of a fixed reasoning effort. Choose the regular entry for High, Max or Ultra. The subscription adapter applies the Codex catalog instructions and renders a deadline per request. This does not guarantee 24 hours of execution or background work after the window closes.
+
+The picker lists each model ID once. A tooltip, not a suffix, indicates when the default account’s catalog lacks an option. Selection never switches accounts: the conversation’s bound account must support the requested option.
 
 `llmProvider.chatgpt.transport` defaults to `shadow`: use HTTP and locally estimate eligible tool continuations and WebSocket payload sizes. `http` disables comparison, `auto` tries WebSocket for tool workflows (preferring HTTP for full frames over 4 MiB), and `websocket` prefers WebSocket subject to safety and size limits. `llmProvider.chatgpt.prewarm` controls non-generating warmup. Persistent and requests without a conversation ID stay on HTTP.
 

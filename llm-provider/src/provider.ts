@@ -32,7 +32,7 @@ import type { VisionProcessor } from "./vision_plugin";
 import { convertTools, convertMessages, tryParseJSONObject, validateRequest, isToolResultPart } from "./utils";
 import { applyCrossBackendHygiene } from "./cross_backend_hygiene";
 import { reconcileToolPairs } from "./tool_pairing";
-import { buildModelTooltip } from "./model_description";
+import { buildModelTooltip, TOOLTIP_SEPARATOR } from "./model_description";
 import { t } from "./shared/i18n";
 import { toWireName, buildWireNameMap } from "./tool_names";
 import {
@@ -1287,7 +1287,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			// One template for every backend (see ./model_description.ts):
 			// positioning, limits and capabilities are composed here so the
 			// four catalogues can never drift into four different hover shapes.
-			const tooltip = buildModelTooltip(
+			let tooltip = buildModelTooltip(
 				{
 					name: v.displayName,
 					positioning: v.positioningKey
@@ -1302,6 +1302,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 				},
 				t,
 			);
+			if (v.persistent) { tooltip += TOOLTIP_SEPARATOR + t('model.gpt.persistent.hint'); }
+			if (v.outsideDefaultCatalog) { tooltip += TOOLTIP_SEPARATOR + t('model.gpt.catalog.hint'); }
 			return {
 			id: v.id,
 			name: v.displayName,

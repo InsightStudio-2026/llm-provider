@@ -376,17 +376,14 @@ picker 点击 → modelPickerConfiguration.ts:227 { [config.key]: value }
 persistent-reasoning 指南 + openai/codex 源码 + 本机 codex 0.175.0
 二进制/models_cache 实测，2026-12-12 三通道核对）：
 
-- 语义：**推理时间预算**，非状态持久化。单请求最长 24h 自主工作，
-  截止线每 12h 刷新；到期以 `incomplete_details.reason:
-  "reasoning_deadline_exceeded"` 结束。仅 GPT-6.3 Astra 支持。
+- 语义：**推理时间预算**，非状态持久化。[公开 API 指南](https://developers.openai.com/api/docs/guides/persistent-reasoning#persistent-reasoning-versus-reasoning-effort)明确说明不能同时指定固定 effort。24h 是预算，不是保证运行时长。订阅端按目录声明判定支持，不从模型名推断。
 - **公开 API**（api.openai.com，key 计费）：
   `reasoning.experimental.persistent.deadline:"24h"` + 宿主工具
   `{"type":"clock"}` + **不得**同发 `reasoning.effort`；推荐
   `background:true`；续期用 input 项 `configuration_update`。
 - **订阅通道**（我们走的 codex endpoint）形状不同：codex 发
-  `reasoning.effort:"disabled"`（源码 `resolve_reasoning_effort`：
-  `Persistent → Custom("disabled")`），`store:false` 不变；由
-  **客户端**注入 `<persistent_mode>` 开发者指令 + 截止线文本。
+  `reasoning.effort:"disabled"`（[Codex 0.177.4 的映射](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36)，不是 `none`），`store:false` 不变；由
+  [客户端](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/context/world_state/persistent_mode.rs)注入 `<persistent_mode>` 开发者指令 + 截止线文本。`gpt.speed` 的 `effort` 记录本地所选模式，`usage.reasoning` 来自上游用量，二者都不是服务端时限回执。
 - **目录契约**（本机 models_cache.json 实测）：支持模型的
   `supported_reasoning_levels` 含 `{effort:"persistent"}`；
   `model_messages.persistent_instructions`（行为指令全文）与
@@ -413,8 +410,7 @@ persistent-reasoning 指南 + openai/codex 源码 + 本机 codex 0.175.0
   把目录指令包 `<persistent_mode>` 标签 + turn_budget 指令 + 渲染
   截止线（now+budget_seconds，ISO UTC）作为 **input 尾部追加的
   developer message**。文本来自目录随官方更新；追加位保持前缀
-  append-only（§2.7 缓存友好）；截止线每请求刷新，模拟官方每轮
-  续期，仅尾项变化。
+  append-only（§2.7）；每次请求（包括工具续轮）都按当前时间重新计算截止线，不等同于 Codex 在同一回合内按 `refresh_interval_seconds` 更新预算。
 - 本地裁剪（BYOK 回合无 codex 宿主工具）：指令中
   `update_up_next`/`send_message_to_user_async`/
   `request_user_input_async`/`sleep` 就地标注"本客户端不可用勿

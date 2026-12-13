@@ -201,7 +201,7 @@ export class GptAccounts {
 			const extra = this.catalog(p);
 			if (extra.stale && !extra.retained) { continue; }
 			for (const e of extra.entries) {
-				if (!entries.has(e.id)) { entries.set(e.id, { ...e, displayName: `${e.displayName} · 非默认账号` }); }
+				if (!entries.has(e.id)) { entries.set(e.id, { ...e, outsideDefaultCatalog: true }); }
 			}
 		}
 		return { ...primary, entries: [...entries.values()] };

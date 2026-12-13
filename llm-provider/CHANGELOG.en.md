@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.103] - 2026-12-13
+
+- Move GPT account availability from a model name suffix to a tooltip. Model IDs and conversation bindings are unchanged.
+- Explain in the Persistent tooltip that time-budgeted reasoning replaces a fixed effort.
+
 ## [1.5.102] - 2026-12-13
 
 - Recover the same identity across mounted homes, deduplicate the picker and select the default directly.
