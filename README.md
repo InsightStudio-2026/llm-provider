@@ -8,7 +8,7 @@
 
 ## 当前状态
 
-- 扩展清单版本：**1.5.82**。源码包含后续修复，安装旧 VSIX 不会自动获得源码改动。
+- 当前源码版本：**1.5.101**（[扩展清单](llm-provider/package.json) · [更新日志](llm-provider/CHANGELOG.md)）。更新源码不会自动升级已安装的扩展，请安装对应版本的 VSIX。
 - 最低 VS Code 版本：**1.106.0**；具体功能还依赖宿主 API、Copilot 版本、账户和组织策略。历史隔离宿主验证不代表所有新版宿主都已验收。
 - 日常构建只有一个入口：[`llm-provider/`](llm-provider/)。
 - AGY 官方 CLI / ACP 集成目前**尚未实现**，不是已发布功能。
@@ -19,7 +19,7 @@
 | 后端 | 当前实现 | 使用前须知 |
 | --- | --- | --- |
 | DeepSeek | API Key；Chat Completions / Responses | 工具、思考、视觉和用量取决于模型及端点支持 |
-| ChatGPT | Codex 账户凭据、Responses 通道 | 订阅访问不等于获准在任意第三方软件使用；自行核对服务条款 |
+| ChatGPT | Codex 文件型登录、多账号会话绑定；Responses 支持 HTTP 和可选 WebSocket | 订阅访问不等于获准在任意第三方软件使用；自行核对服务条款 |
 | Qwen | API Key 或明确选择无需鉴权的兼容服务 | 国内 / 国际 Coding、Token 套餐、标准 API 和自定义连接按配置路由 |
 | GLM | API Key；OpenAI / Anthropic 协议 | 支持独立连接、模型管理、用量及可选 MCP |
 | Gemini API | Google AI Studio API Key；GenerateContent | 与订阅额度分开；模型和参数以账户实际返回为准 |
@@ -70,6 +70,18 @@ code --install-extension .\llm-provider\llm-provider-<version>.vsix
 5. 在 Copilot 聊天的模型选择器中选择 **LLM Provider** 下的模型。
 
 模型显示在选择器中不代表凭据有效，也不代表服务端有供给。API Key 通常保存在 VS Code SecretStorage；ChatGPT 通道还使用本地 Codex 凭据文件。不要将凭据放进项目或提交到 Git。
+
+### GPT 多账号与模型配置
+
+在命令面板执行 **GPT：管理订阅账号和会话绑定**，或点击 GPT 额度面板中的「管理账号与会话」。
+
+1. **添加账号**：保留「本机 Codex」的登录，在受信任的本机窗口通过官方 Codex CLI 打开浏览器，登录另一个账号。也可挂载本人控制的已有 Codex 目录。仅存于系统钥匙串的凭据不能直接挂载。
+2. **切换默认账号**：同一 VS Code 配置下的窗口共享新会话默认账号，已绑定的对话继续使用原账号。查看其他账号的统计不会切号，额度不足也不会自动换号。
+3. **改绑旧会话**：先停止 Agent，再选择「查看或改绑最近会话」。确认前请核对会话代号，后续请求可能将历史消息、附件和工具结果发送到目标账号。多账号模式下，若宿主未提供会话标识，扩展会拒绝请求而不是猜测账号。
+
+支持的模型可在 **Speed** 中切换 Standard / Fast，并在思考强度中选择 **Ultra**，让主智能体按需委派独立任务。**Persistent** 仍是独立选项。GPT 面板按账号汇总各窗口近 30 分钟的缓存命中率、速度与传输情况；Fast 回执缺失时显示「未确认」。
+
+`llmProvider.chatgpt.transport` 默认 `shadow`，实际仍走 HTTP，只在本地评估增量传输。选择 `auto` 或 `websocket` 可尝试长连接和工具续轮增量传输，不支持断线后续写已中断的回答。详见[扩展使用说明](llm-provider/README.md)和[多账号规格与验收步骤](llm-provider/docs/GPT_MULTI_ACCOUNT.md)。
 
 ## 从源码构建
 
