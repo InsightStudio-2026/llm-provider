@@ -12,7 +12,7 @@ export interface OpenAIToolCall {
  */
 export interface OpenAIFunctionToolDef {
 	type: "function";
-	function: { name: string; description?: string; parameters?: object };
+	function: { name: string; description?: string; parameters?: object; strict?: boolean };
 }
 
 /** OpenAI-style chat roles. */

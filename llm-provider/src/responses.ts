@@ -71,6 +71,7 @@ export interface ResponsesFunctionTool {
 	name: string;
 	description?: string;
 	parameters?: object;
+	strict?: boolean;
 }
 
 /** Responses API `tool_choice` (flat forced-function form). */
@@ -259,6 +260,9 @@ export function convertToolsToResponses(tools: OpenAIFunctionToolDef[]): Respons
 		}
 		if (t.function.parameters) {
 			out.parameters = t.function.parameters;
+		}
+		if (t.function.strict !== undefined) {
+			out.strict = t.function.strict;
 		}
 		return out;
 	});

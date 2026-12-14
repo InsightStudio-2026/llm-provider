@@ -1623,7 +1623,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 
 			validateRequest(messages);
 
-            const toolConfig = convertTools(options);
+            const toolConfig = convertTools(options, this.backend.vendor === 'insight-codex' ? 'codex' : 'legacy');
             // Reverse map for THIS request's tool set (first-wins on the
             // astronomically-rare wire-name collision, mirroring the
             // advertise-side skip in convertTools).

@@ -76,16 +76,24 @@ function pruneUnknownSchemaKeywords(schema: unknown): Record<string, unknown> {
     return out;
 }
 
-function sanitizeSchema(input: unknown, propName?: string): Record<string, unknown> {
+export type ToolDialect = 'legacy' | 'codex';
+
+function sanitizeSchema(input: unknown, dialect: ToolDialect, propName?: string): Record<string, unknown> {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
         return { type: "object", properties: {} } as Record<string, unknown>;
     }
 
-    let schema = input as Record<string, unknown>;
+    const source = input as Record<string, unknown>;
+    let schema = pruneUnknownSchemaKeywords(source);
 
     for (const composite of ["anyOf", "oneOf", "allOf"]) {
-        const branch = (schema as Record<string, unknown>)[composite] as unknown;
+        const branch = source[composite];
         if (Array.isArray(branch) && branch.length > 0) {
+            if (dialect === 'codex') {
+                // A selector's oneOf often sits beside shared properties and required keys.
+                schema[composite] = branch.map(child => sanitizeSchema(child, dialect));
+                continue;
+            }
             let preferred: Record<string, unknown> | undefined;
             for (const b of branch) {
                 if (b && typeof b === "object" && (b as Record<string, unknown>).type === "string") {
@@ -93,13 +101,20 @@ function sanitizeSchema(input: unknown, propName?: string): Record<string, unkno
                     break;
                 }
             }
-            schema = { ...(preferred ?? (branch[0] as Record<string, unknown>)) };
+            schema = pruneUnknownSchemaKeywords(preferred ?? branch[0]);
             break;
         }
     }
 
-    schema = pruneUnknownSchemaKeywords(schema);
-
+    if (dialect === 'codex') {
+        if (Object.hasOwn(source, 'const')) { schema.enum = [source.const]; }
+        // Keep untyped constraints inside compositions: {required: ['agent_id']} is not a new tool.
+        if (schema.type == null && !schema.properties && !schema.items &&
+            (schema.oneOf || schema.anyOf || schema.allOf || schema.enum || Array.isArray(schema.required))) {
+            if (Array.isArray(schema.required)) { schema.required = schema.required.filter(r => typeof r === 'string'); }
+            return schema;
+        }
+    }
     let t = schema.type as string | undefined;
     if (t == null) {
         t = "object";
@@ -116,7 +131,7 @@ function sanitizeSchema(input: unknown, propName?: string): Record<string, unkno
         const newProps: Record<string, unknown> = {};
         if (props && typeof props === "object") {
             for (const [k, v] of Object.entries(props)) {
-                newProps[k] = sanitizeSchema(v, k);
+                newProps[k] = sanitizeSchema(v, dialect, k);
             }
         }
         schema.properties = newProps;
@@ -135,9 +150,9 @@ function sanitizeSchema(input: unknown, propName?: string): Record<string, unkno
     } else if (t === "array") {
         const items = schema.items as unknown;
         if (Array.isArray(items) && items.length > 0) {
-            schema.items = sanitizeSchema(items[0]);
+            schema.items = sanitizeSchema(items[0], dialect);
         } else if (items && typeof items === "object") {
-            schema.items = sanitizeSchema(items);
+            schema.items = sanitizeSchema(items, dialect);
         } else {
             schema.items = { type: "string" } as Record<string, unknown>;
         }
@@ -155,6 +170,7 @@ function sanitizeSchema(input: unknown, propName?: string): Record<string, unkno
 export function buildToolPayload(
 	tools: ReadonlyArray<HostToolDescriptor | null | undefined>,
 	requiredMode: boolean,
+	dialect: ToolDialect = 'legacy',
 ): {
 	tools?: OpenAIFunctionToolDef[];
 	tool_choice?: ToolChoice;
@@ -197,13 +213,16 @@ export function buildToolPayload(
 			continue;
 		}
 		const description = typeof t.description === "string" ? t.description : "";
-		const params = sanitizeSchema(t.inputSchema ?? { type: "object", properties: {} });
+		const params = sanitizeSchema(t.inputSchema, dialect);
+		params.type ??= 'object';
 		toolDefs.push({
 			type: "function" as const,
 			function: {
 				name: wire,
 				description,
 				parameters: params,
+				// Omitting strict lets Responses normalize optional fields into required ones.
+				...(dialect === 'codex' ? { strict: false } : {}),
 			},
 		} satisfies OpenAIFunctionToolDef);
 	}

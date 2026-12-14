@@ -79,6 +79,8 @@
 
 ### 2.4 工具调用流模式
 
+1.5.105 起，GPT 订阅请求按 [Codex 的函数定义](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tools/src/responses_api.rs#L169)在每个函数工具上显式发送 `strict: false`，不放在 `parameters`、`tool_choice` 或请求根节点。[Responses 指南](https://developers.openai.com/api/docs/guides/function-calling#strict-mode)说明，省略该字段时服务端会尝试严格化兼容的 schema，而不是无条件对所有工具启用严格模式。非严格模式允许按声明省略可选字段，不保证模型每次都省略，也不改变宿主的参数校验、上下文档位或授权。
+
 官方三段式（function-calling 指南）：`response.output_item.added`
 （`item.type==='function_call'`，含 `id`/`call_id`/`name`/
 `arguments`）→ `response.function_call_arguments.delta`（按
@@ -445,7 +447,7 @@ persistent-reasoning 指南 + openai/codex 源码 + 本机 codex 0.175.0
 | validateRequest | utils.ts 工具配对校验 | 直接复用 |
 | cache_control 哨兵丢弃 | utils.ts collectToolResult（VS Code 1.118+ 内部哨兵不进请求体） | 直接复用 |
 | 工具名 wire aliasing | tool_names.ts（FNV-1a/64 字符压缩/first-wins 碰撞跳过）——OpenAI function name 规则与 DeepSeek 同为 `^[A-Za-z0-9_-]{1,64}$`，MCP 长名 GPT 端同样被拒，别名层有益无害 | 直接复用 |
-| schema 清洗 | tool_payload.ts sanitizeSchema（anyOf 拍平/integer 启发式/unknown keyword 剪枝）——Responses flat tools 的 parameters 同为 JSON Schema | 直接复用 |
+| schema 清洗 | `tool_payload.ts` 保留 GPT 的 `oneOf`、`anyOf`、`allOf` 分支及同级属性，继续过滤未知关键字；其他后端保持原有分支处理 | 按通道区分 |
 | tool_choice 语义 | tool_choice.ts（Required+单工具→named force；多工具→"required"）——OpenAI 同语义，convertToolChoiceToResponses 已拍平 | 直接复用 |
 | 128 工具上限 | tool_limit.ts（按 advertised 集计数）——OpenAI 官方上限同为 128 | 直接复用 |
 | ToolCallPart 双发射 | tryEmitBufferedToolCall(CC)/output_item.done(Responses)——均带 wire→host 反映射 | 直接复用 |

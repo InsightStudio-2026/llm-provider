@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.105] - 2026-12-13
+
+- GPT subscription function tools now send `strict: false` to opt out of automatic strict normalization. Preserve composed schemas such as mutually exclusive `oneOf` branches across HTTP and WebSocket without changing other backends.
+
 ## [1.5.104] - 2026-12-13
 
 - Recover a conversation’s original identity before checking model availability. An outdated catalog no longer triggers a misleading account switch prompt.

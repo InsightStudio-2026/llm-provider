@@ -732,6 +732,38 @@ await check('picker explains Persistent and catalog availability only on hover, 
 		}
 	} finally { vscode.env = env; provider.dispose(); }
 });
+await check('GPT HTTP tools keep optional session settings and mutually exclusive recipients; DeepSeek stays unchanged', async () => {
+	const session = { type: 'object', properties: {
+		prompt: { type: 'string' }, title: { type: 'string' }, workspace: { type: 'string' }, worktree: { type: 'boolean' },
+		model: { type: 'string' }, reasoningEffort: { type: 'string' }, contextTier: { type: 'string', enum: ['default', 'long_context'] },
+	}, required: ['prompt', 'title'], additionalProperties: false };
+	const recipient = { type: 'object', properties: {
+		message: { type: 'string' }, agent_id: { type: 'string' }, agent_ids: { type: 'array', items: { type: 'string' } }, scope: { type: 'string' },
+	}, required: ['message'], oneOf: ['agent_id', 'agent_ids', 'scope'].map(name => ({ required: [name] })) };
+	const tools = [{ name: 'create_session', inputSchema: { ...session, hostOnly: 'not for the wire' } },
+		{ name: 'write_agent', inputSchema: { ...recipient, oneOf: recipient.oneOf.map(b => ({ ...b, hostOnly: true })) } }];
+	const original = structuredClone(tools);
+	const previous = protocol;
+	try {
+		for (const variant of [astra, { ...astra, serviceTier: 'priority' }, persistentAstra]) {
+			const { body } = await request(gpt, variant, 'main-agent', { tools, toolMode: vscode.LanguageModelChatToolMode.Required });
+			assert.equal(body.tool_choice, 'required');
+			assert.deepEqual(body.tools.map(t => t.strict), [false, false]);
+			assert.deepEqual(body.tools.map(t => t.parameters), [session, recipient]);
+		}
+		const minimal = [{ prompt: 'review', title: 'Review' }, { agent_id: 'fixture', message: 'done' }];
+		fixtureEvents = [...tools.map(({ name }, i) => ({ type: 'response.output_item.done', item: {
+			type: 'function_call', call_id: `call_${i}`, name, arguments: JSON.stringify(minimal[i]),
+		} })), { type: 'response.completed', response: {} }];
+		const { parts } = await request(gpt, astra, 'main-agent', { tools });
+		assert.deepEqual(parts.filter(p => p instanceof vscode.LanguageModelToolCallPart).map(p => p.input), minimal);
+		fixtureEvents = undefined;
+		protocol = 'responses';
+		const legacy = await request(deepseek, dsVariant, 'main-agent', { tools: tools.slice(0, 1) });
+		assert.equal(Object.hasOwn(legacy.body.tools[0], 'strict'), false);
+		assert.deepEqual(tools, original);
+	} finally { fixtureEvents = undefined; protocol = previous; }
+});
 await check('persistent wire: disabled effort, catalog instructions, rendered deadline, unchanged contract', async () => {
 	const { body, snapshot } = await request(gpt, persistentAstra, 'main-agent', { modelConfiguration: { reasoningEffort: 'high' } });
 	assert.equal(body.model, astra.apiModel);
@@ -876,6 +908,9 @@ await check('WS prewarm, one generation, tool-only delta, explicit lost anchor â
 		assert.equal(fallback.body.previous_response_id, undefined);
 		assert.equal(fallback.body.input.at(-1).call_id, 'call_1');
 		assert.ok(fallback.body.input.some(i => i.role === 'user'));
+		for (const frame of [...mock.frames, fallback.body]) {
+			assert.equal(frame.tools[0].strict, false, 'non-strict function tools survive prewarm, generation, delta and HTTP fallback');
+		}
 		assert.deepEqual(fallback.body.tools, mock.frames[2].tools);
 	} finally { mock.routes.dispose(); b.dispose(); }
 });

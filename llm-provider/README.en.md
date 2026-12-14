@@ -31,6 +31,8 @@ Quota and model availability are separate. The adapter restores the original log
 
 ## GPT transport
 
+GPT function tools allow omitted optional arguments. For example, `create_session` need not specify a workspace or context tier, and `write_agent` should use only one recipient selector. The host still validates arguments, model access and supported context tiers.
+
 Choose **Ultra** in the reasoning picker on models that advertise it. Ultra maps to the catalog's multi-agent effort and encourages the main agent to delegate independent work when permitted and supported by the host. It does not force delegation, select a child model, or imply Fast speed. Parallel work can consume additional quota.
 
 The GPT tab compares the requested speed with the terminal response's `service_tier` for the last conversation call across windows. Unconfirmed does not mean downgraded. End-to-end rates include waiting; output-phase estimates divide total output tokens by time from first delta to completion and can include reasoning and tool calls. Medians group requests by model, selected effort, and requested speed, not by confirmed service tier.

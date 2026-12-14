@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import type { OpenAIChatContentPart, OpenAIChatMessage, OpenAIChatRole, OpenAIFunctionToolDef, OpenAIToolCall } from "./types";
 import { toWireName } from "./tool_names";
 import type { ToolChoice } from "./tool_choice";
-import { buildToolPayload } from "./tool_payload";
+import { buildToolPayload, type ToolDialect } from "./tool_payload";
 import {
 	collectImagesFromContent,
 	imageBytes,
@@ -134,11 +134,11 @@ export function convertMessages(messages: readonly vscode.LanguageModelChatReque
  * tool_choice) is the pure `buildToolPayload` in `tool_payload.ts`.
  * @param options Request options containing tools and toolMode.
  */
-export function convertTools(options: vscode.ProvideLanguageModelChatResponseOptions): {
+export function convertTools(options: vscode.ProvideLanguageModelChatResponseOptions, dialect: ToolDialect = 'legacy'): {
 	tools?: OpenAIFunctionToolDef[];
 	tool_choice?: ToolChoice;
 } {
-	return buildToolPayload(options.tools ?? [], options.toolMode === vscode.LanguageModelChatToolMode.Required);
+	return buildToolPayload(options.tools ?? [], options.toolMode === vscode.LanguageModelChatToolMode.Required, dialect);
 }
 
 /**
