@@ -1,6 +1,7 @@
 /** Official CLI only. Scope CODEX_HOME to the child; never capture its OAuth output. */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { promisify } from 'node:util';
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -215,8 +216,30 @@ function childEnv(home: string): NodeJS.ProcessEnv {
 	return env;
 }
 
-function defaultLauncher(args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcess {
-	const cmd = resolveCodexCommand(process.env, process.platform);
+// A standalone CLI can be older than the desktop app and receive a different catalog.
+// The script is constant: no paths, model names or account data are interpolated.
+export async function desktopCatalogCli(signal: AbortSignal): Promise<string | undefined> {
+	if (process.platform !== 'win32' || !process.env.SystemRoot) { return; }
+	const system = path.join(process.env.SystemRoot, 'System32');
+	const shell = path.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+	const script = String.raw`
+		$ErrorActionPreference='Stop'
+		$pkg=Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' } | Select-Object -First 1
+		if ($pkg) {
+			$file=Join-Path $pkg.InstallLocation 'app\resources\codex.exe'
+			$sig=Get-AuthenticodeSignature -LiteralPath $file
+			if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -like '*OpenAI OpCo,*') { $file }
+		}`;
+	try {
+		const { stdout } = await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+			cwd: system, windowsHide: true, timeout: 5000, signal, env: childEnv(system),
+		});
+		const file = stdout.trim();
+		if (path.isAbsolute(file) && path.basename(file) === 'codex.exe' && defaultFileExists(file)) { return file; }
+	} catch { /* Manual refresh may fall back to the installed CLI. */ }
+}
+
+function launch(cmd: CodexCommand, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcess {
 	if (cmd.args.length && cmd.command === process.execPath) { options.env.ELECTRON_RUN_AS_NODE = '1'; }
 	return spawn(cmd.command, [...cmd.args, ...args], {
 		cwd: options.cwd,
@@ -244,7 +267,7 @@ function runChild(
 		catalog: ["debug", "models"],
 		logout: ["logout"],
 	};
-	const launcher = options.launcher ?? defaultLauncher;
+	const launcher: CodexLauncher = options.launcher ?? ((argv, opts) => launch(resolveCodexCommand(process.env, process.platform), argv, opts));
 	const kill = options.kill ?? stopCli;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS[action];
 
@@ -328,6 +351,25 @@ async function verifyModelsCache(home: string): Promise<void> {
 	}
 }
 
+export async function refreshCodexCatalog(home: string, signal: AbortSignal, automatic = false) {
+	const real = await fs.promises.realpath(home);
+	if (automatic && (!isManagedHome(home, real) || fs.existsSync(path.join(real, 'config.toml')) ||
+		fs.lstatSync(path.join(real, 'models_cache.json'), { throwIfNoEntry: false })?.isSymbolicLink())) {
+		throw new CodexLoginError('unmanaged-home', '请在账号菜单中手动刷新此目录。');
+	}
+	const exe = await desktopCatalogCli(signal);
+	if (automatic && !exe) { throw new CodexLoginError('not-found', '未找到已签名的桌面端 Codex。'); }
+	await runCodex(real, 'catalog', signal, {
+		launcher: exe ? (args, opts) => launch({ command: exe, args: [] }, args, opts) : undefined,
+	});
+}
+
+function isManagedHome(home: string, real: string) {
+	return homeKey(path.dirname(real)) === homeKey(managedRoot()) && homeKey(home) === homeKey(real) &&
+		/^acct-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(path.basename(real)) &&
+		!fs.lstatSync(path.join(real, 'auth.json'), { throwIfNoEntry: false })?.isSymbolicLink();
+}
+
 export async function runCodex(
 	home: string,
 	action: CodexLoginAction,
@@ -361,9 +403,7 @@ export async function runCodex(
 			throw new CodexLoginError("not-empty", "Login requires a freshly created, empty Codex home.");
 		}
 	} else if (action === "logout") {
-		if (homeKey(path.dirname(real)) !== homeKey(managedRoot()) || homeKey(home) !== key ||
-			!/^acct-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(path.basename(real)) ||
-			fs.lstatSync(path.join(real, 'auth.json'), { throwIfNoEntry: false })?.isSymbolicLink()) {
+		if (!isManagedHome(home, real)) {
 			throw new CodexLoginError("unmanaged-home", "Logout is only allowed for a managed account home.");
 		}
 	} else if (action !== "catalog") {

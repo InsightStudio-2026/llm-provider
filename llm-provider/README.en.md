@@ -27,6 +27,8 @@ Open **GPT：管理订阅账号和会话绑定** in the Command Palette or use t
 
 Changing the default affects new conversations across windows in the same VS Code profile. Viewing another profile's quota does not switch routing. Send a request on the original account before switching to bind an older chat. Stop the agent before rebinding; check the timestamp, model and `[gpt.account] session=` short code. Rebinding can send the entire history and attachments to the target account. With multiple profiles, requests without a conversation ID fail closed. A missing entitlement or exhausted quota never triggers account rotation. The same identity can be recovered from another mounted directory. Select an account directly to change the default; Advanced management retains directory and binding actions. For an unavailable identity or a confirmed pre-generation HTTP quota rejection, explicitly choose a destination to continue. No automatic rotation or stream replay. Unmounting retains the login. Only separately managed logins offer confirmed logout.
 
+Quota and model availability are separate. The adapter restores the original login before checking that account's catalog. On Windows, a trusted local workspace can refresh a missing model via the signed Codex desktop CLI for extension-created homes without custom configuration. For other mounted homes, use Advanced management to refresh the catalog manually.
+
 ## GPT transport
 
 Choose **Ultra** in the reasoning picker on models that advertise it. Ultra maps to the catalog's multi-agent effort and encourages the main agent to delegate independent work when permitted and supported by the host. It does not force delegation, select a child model, or imply Fast speed. Parallel work can consume additional quota.

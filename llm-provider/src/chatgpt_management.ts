@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { GptAccounts, LOCAL, validLabel, type GptProfile, type AccountIssue } from './chatgpt_accounts';
 import { defaultCodexHome } from './chatgpt_catalog';
-import { CodexLoginError, createCodexHome, runCodex } from './chatgpt_login';
+import { CodexLoginError, createCodexHome, refreshCodexCatalog, runCodex } from './chatgpt_login';
 import { ChatGptStatusTracker, REFRESH_CHATGPT_USAGE_COMMAND, STOP_GPT_REQUEST } from './chatgpt_usage';
 import { createSourceStatusItem, SELECT_TAB_COMMAND, StatusSlot } from './model_status_bar';
 
@@ -21,6 +21,8 @@ export function openAccounts(root: string, log: (message: string) => void) {
 			if (!path.isAbsolute(authPath) || !path.isAbsolute(cachePath)) { throw new Error('请使用绝对路径配置本机 Codex。'); }
 			return { authPath, cachePath };
 		},
+		refreshCatalog: process.platform === 'win32' && vscode.workspace.isTrusted && !vscode.env.remoteName
+			? home => refreshCodexCatalog(home, AbortSignal.timeout(15_000), true) : undefined,
 		autoRefresh: () => vscode.workspace.getConfiguration('llmProvider.chatgpt').get<boolean>('autoRefreshToken', true),
 		log,
 	});
@@ -191,7 +193,7 @@ export class GptAccountPanel {
 
 	private async catalog(p: GptProfile) {
 		if (!p.managed && !await this.confirm('将使用选定目录的配置运行官方 codex debug models。请确认该目录及其配置可信。', '刷新目录')) { return; }
-		await this.cli('正在请求 Codex 模型目录', signal => this.accounts.maintain(p.id, 'catalog', home => runCodex(home, 'catalog', signal)));
+		await this.cli('正在请求 Codex 模型目录', signal => this.accounts.maintain(p.id, 'catalog', home => refreshCodexCatalog(home, signal)));
 		this.accounts.poll(true);
 	}
 

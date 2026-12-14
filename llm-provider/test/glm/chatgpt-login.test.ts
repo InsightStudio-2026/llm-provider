@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	CodexLoginError,
 	createCodexHome,
+	refreshCodexCatalog,
 	resolveCodexCommand,
 	runCodex,
 	type CodexLauncher,
@@ -159,6 +160,14 @@ describe("runCodex login", () => {
 });
 
 describe("runCodex catalog", () => {
+	it('does not auto-launch Codex in external or user-configured directories', async () => {
+		const home = await freshHome();
+		const signal = new AbortController().signal;
+		await expectCode(refreshCodexCatalog(path.dirname(home), signal, true), 'unmanaged-home');
+		fs.writeFileSync(path.join(home, 'config.toml'), '# external configuration');
+		await expectCode(refreshCodexCatalog(home, signal, true), 'unmanaged-home');
+	});
+
 	it("runs `codex debug models` (never --bundled) and succeeds on a valid cache", async () => {
 		const home = await freshHome();
 		const { launcher, launches } = makeLauncher();

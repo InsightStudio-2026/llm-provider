@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.104] - 2026-12-13
+
+- Recover a conversation’s original identity before checking model availability. An outdated catalog no longer triggers a misleading account switch prompt.
+- Prefer the verified Windows Codex desktop CLI for catalog refreshes. Eligible managed homes can refresh on a missing model in trusted local windows.
+
 ## [1.5.103] - 2026-12-13
 
 - Move GPT account availability from a model name suffix to a tooltip. Model IDs and conversation bindings are unchanged.

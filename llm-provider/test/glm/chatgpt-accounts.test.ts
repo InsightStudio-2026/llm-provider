@@ -20,9 +20,9 @@ function fixture(dir: string, name: string, fast: boolean) {
 	writeFileSync(join(dir, 'models_cache.json'), JSON.stringify({ models: [{ slug, visibility: 'list',
 		supported_reasoning_levels: fast ? ['high', 'ultra'] : ['low'], additional_speed_tiers: fast ? ['fast'] : [] }] }));
 }
-function openHost() {
+function openHost(refreshCatalog?: (home: string) => Promise<void>) {
 	const host = new GptAccounts(root, { local: () => ({ authPath: join(a, 'auth.json'), cachePath: join(a, 'models_cache.json') }),
-		autoRefresh: () => false, log: line => logs.push(line) });
+		refreshCatalog, autoRefresh: () => !!refreshCatalog, log: line => logs.push(line) });
 	hosts.push(host);
 	return host;
 }
@@ -147,6 +147,54 @@ describe('GPT shared account registry', () => {
 		const pair = await Promise.all([host.open(slug, 'moving', true), host.open(slug, 'moving', true)]);
 		expect(choose).toHaveBeenCalledOnce();
 		for (const next of pair) { expect(next.auth.profileId).toBe(LOCAL); expect(next.conversationId).not.toBe(old.conversationId); next.release(); }
+	});
+
+	it('recovers the original subscription before filtering a stale catalog and shares one refresh across concurrent calls', async () => {
+		const model = `${slug}-fast`;
+		const refresh = vi.fn(async (home: string) => {
+			await new Promise(resolve => setImmediate(resolve));
+			writeFileSync(join(home, 'models_cache.json'), JSON.stringify({ models: [{ slug, visibility: 'list',
+				supported_reasoning_levels: ['medium'], additional_speed_tiers: ['fast'] }] }));
+		});
+		const host = openHost(refresh);
+		const original = await host.open(model, 'old', false); original.release();
+		credentials(a, 'other-user'); credentials(b, 'fixture-a');
+		const mounted = host.mount(b, 'Original', true); host.select(mounted.id);
+		const choose = vi.fn(); host.choose = choose;
+		const calls = await Promise.all([host.open(model, 'old', true), host.open(model, 'old', true)]);
+		expect(refresh).toHaveBeenCalledExactlyOnceWith(b);
+		expect(choose).not.toHaveBeenCalled();
+		for (const call of calls) {
+			expect(call.auth.profileId).toBe(mounted.id);
+			expect(call.conversationId).toBe(original.conversationId);
+			expect(call.variant.reasoningLevels).toEqual(['medium']); call.release();
+		}
+	});
+
+	it('does not suggest another identity if the recovered login still lacks a model, or auto-run an external home', async () => {
+		const refresh = vi.fn(async () => {});
+		const host = openHost(refresh);
+		const model = `${slug}-fast`;
+		const old = await host.open(model, 'old', false); old.release();
+		credentials(a, 'other-user'); credentials(b, 'fixture-a');
+		const mounted = host.mount(b, 'Original');
+		const choose = vi.fn(); host.choose = choose;
+		await expect(host.open(model, 'old', true)).rejects.toThrow(/Original.*模型目录/);
+		expect(refresh).not.toHaveBeenCalled(); expect(choose).not.toHaveBeenCalled();
+		const base = await host.open(slug, 'old', true);
+		expect(base.auth.profileId).toBe(mounted.id); base.release();
+	});
+
+	it('keeps a missing model on its own profile after refresh fails and limits repeated CLI attempts', async () => {
+		const refresh = vi.fn(async () => { throw new Error('offline'); });
+		const host = openHost(refresh);
+		const profile = host.mount(b, 'Chosen', true); host.select(profile.id);
+		const choose = vi.fn(); host.choose = choose;
+		for (const history of [false, true]) {
+			await expect(host.open(`${slug}-fast`, 'test', history)).rejects.toThrow(/Chosen.*模型目录/);
+		}
+		expect(refresh).toHaveBeenCalledOnce(); expect(choose).not.toHaveBeenCalled();
+		expect(host.recent()[0]).toMatchObject({ profile: profile.id, active: 0 });
 	});
 
 	it('deduplicates identical destinations and does not transfer on cancel', async () => {

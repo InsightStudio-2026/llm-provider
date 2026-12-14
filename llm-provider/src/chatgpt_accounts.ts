@@ -29,6 +29,7 @@ export interface GptSelection {
 }
 export interface AccountOptions {
 	local: () => Pick<GptProfile, 'authPath' | 'cachePath'>;
+	refreshCatalog?: (home: string) => Promise<void>;
 	autoRefresh: () => boolean;
 	log: (message: string) => void;
 }
@@ -61,6 +62,8 @@ export class GptAccounts {
 	private closed = false;
 	choose?: (issue: AccountIssue) => Promise<Destination | undefined>;
 	private readonly pending = new Map<string, Promise<void>>();
+	private readonly refreshing = new Map<string, Promise<void>>();
+	private readonly refreshAfter = new Map<string, number>();
 	private readonly listeners = new Set<() => void>();
 	private lastProfiles = '';
 
@@ -317,12 +320,35 @@ export class GptAccounts {
 		return [...unique.values()];
 	}
 
+	private async refreshMissing(p: GptProfile) {
+		const refresh = this.options.refreshCatalog;
+		if (!refresh || !p.managed || !this.options.autoRefresh()) { return; }
+		const current = this.refreshing.get(p.id);
+		if (current) { return current; }
+		if (Date.now() < (this.refreshAfter.get(p.id) ?? 0)) { return; }
+		// The CLI can refresh credentials too. Use the same exclusive lease as manual maintenance.
+		const attempt = this.maintain(p.id, 'catalog', refresh).then(() => {
+			this.refreshAfter.set(p.id, Date.now() + 300_000);
+			this.poll(true);
+		}).catch(() => {
+			this.refreshAfter.set(p.id, Date.now() + 30_000);
+			this.options.log('[gpt.catalog] refresh unavailable; retaining the original account');
+		}).finally(() => this.refreshing.delete(p.id));
+		this.refreshing.set(p.id, attempt);
+		return attempt;
+	}
+
 	async resolve(binding: Binding, reason: string, cancelled: () => boolean, exclude?: string) {
 		const choose = this.choose;
 		if (!choose) { throw new Error(reason); }
 		const current = this.pending.get(binding.key);
 		if (current) { return current; }
 		const prompt = async () => {
+			const primary = this.profiles()[0];
+			if (primary.managed && primary.identity !== exclude && !this.catalog(primary).entries.some(e => e.id === binding.model)) {
+				await this.refreshMissing(primary);
+			}
+			if (cancelled() || this.closed) { throw new DOMException('Cancelled', 'AbortError'); }
 			const targets = this.destinations(binding.model, exclude);
 			const target = await choose({ key: binding.key, model: binding.model, reason, targets });
 			if (!target || !targets.includes(target) || cancelled() || this.closed) { throw new DOMException('已取消账号切换', 'AbortError'); }
@@ -333,7 +359,7 @@ export class GptAccounts {
 		return result;
 	}
 
-	async open(model: string, conversation: unknown, history: boolean, cancelled = () => false, prompted = false): Promise<GptSelection> {
+	async open(model: string, conversation: unknown, history: boolean, cancelled = () => false, prompted = false, retriedCatalog = false): Promise<GptSelection> {
 		const key = conversationCacheKey(conversation);
 		if (key && this.pending.has(key)) { await this.pending.get(key); }
 		if (cancelled()) { throw new DOMException('Cancelled', 'AbortError'); }
@@ -348,7 +374,8 @@ export class GptAccounts {
 				let current: string | undefined;
 				try { if (p) { current = this.inspect(p).identity; } } catch { /* Check other homes. */ }
 				if (current !== previous.identity) {
-					const match = previous.profile !== 'unbound' && this.destinations().find(d => d.identity === previous.identity && this.catalog(d.profile).entries.some(e => e.id === model));
+					// A missing catalog entry does not mean the original login disappeared.
+					const match = previous.profile !== 'unbound' && this.destinations().find(d => d.identity === previous.identity);
 					if (match) {
 						p = match.profile;
 						this.db.prepare('UPDATE bindings SET profile=? WHERE key=?').run(p.id, key);
@@ -372,7 +399,9 @@ export class GptAccounts {
 				if (pending) { return { issue: '会话含未绑定历史', binding: { key, model, stamp, generation, profile: 'unbound', active: 0 } }; }
 			}
 			const binding = key ? { key, model, stamp, generation, profile: p.id, active: 0 } : undefined;
-			return { p, identity, generation, binding, release: this.lease(p.id, key) };
+			const variant = this.catalog(p).entries.find(v => v.id === model);
+			if (!variant || this.refreshing.has(p.id)) { return { missing: p, binding }; }
+			return { p, identity, generation, binding, variant, release: this.lease(p.id, key) };
 		});
 		if (selection instanceof Error) { throw selection; }
 		if (selection.issue && selection.binding) {
@@ -380,11 +409,17 @@ export class GptAccounts {
 			await this.resolve(selection.binding, selection.issue, cancelled);
 			return this.open(model, conversation, history, cancelled, true);
 		}
+		if (selection.missing) {
+			const p = selection.missing;
+			if (p.managed && this.options.refreshCatalog && !retriedCatalog) {
+				await this.refreshMissing(p);
+				return this.open(model, conversation, history, cancelled, prompted, true);
+			}
+			throw new Error(`已找到账号「${p.label}」，但模型目录未列出 ${model}（不提供或尚未更新）。请刷新该账号目录或选用其他模型，不会自动换账号。`);
+		}
 		if (!selection.p) { throw new Error('无法选择 GPT 账号'); }
-		const { p, identity, generation, release } = selection;
+		const { p, identity, generation, release, variant } = selection;
 		try {
-			const variant = this.catalog(p).entries.find(v => v.id === model);
-			if (!variant) { throw new Error(`绑定账号「${p.label}」不提供 ${model}。请刷新模型目录或明确改绑。`); }
 			const manager = this.auth(p);
 			const material = (snap: AuthSnapshot): AuthMaterial => {
 				this.check(p, snap, identity);
