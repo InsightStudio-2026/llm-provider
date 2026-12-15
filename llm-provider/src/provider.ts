@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ActiveRequests } from "./runtime_lifecycle";
@@ -37,11 +38,14 @@ import { t } from "./shared/i18n";
 import { toWireName, buildWireNameMap } from "./tool_names";
 import {
 	buildResponsesRequestBody,
+	classifySafetyPolicyFailure,
 	extractResponsesStreamFailure,
+	formatSafetyPolicyError,
 	isContextLengthFailure,
 	mapResponsesUsage,
 	parseResponsesEventLine,
 	type ResponsesUsage,
+	type SafetyPolicyKind,
 } from "./responses";
 import { assertAdvertisedToolLimit } from "./tool_limit";
 import { countWireChars } from "./wire_chars";
@@ -53,6 +57,9 @@ import { getSharedContextUsage } from "./context_usage_service";
 import { classifyRequestKind, isReportableContextRequest, type RequestKind } from "./request_kind";
 
 const REASONING_CACHE_STATE_KEY = "deepseekv4.reasoningCache";
+const POLICY_RETRY_GAP_MS = 15_000;
+const POLICY_RETRY_MAX_MS = 30_000;
+const POLICY_RETRY_CACHE_MAX = 16;
 
 /** Fallback text emitted as a real TextPart when the host lacks
  * LanguageModelThinkingPart. Shared by the stream path (emit) and
@@ -261,6 +268,8 @@ class StreamContext {
 	bufferedOutput = false;
 	/** Whether we've already shown the "💭 Thinking..." text fallback this turn. */
 	hasShownThinkingHint = false;
+	policyKey?: string;
+	isRealTurn = false;
 }
 
 /**
@@ -272,6 +281,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 	private readonly _reasoningCache = new ReasoningCache(512);
 	private _reasoningEpoch = 0;
 	private _disposed = false;
+	private readonly _policyRetryCache = new Map<string, { message: string; expiresAt: number; maxExpiresAt: number }>();
 	private get reasoningCacheStateKey(): string {
 		return this.backend.reasoningCacheStateKey ?? REASONING_CACHE_STATE_KEY;
 	}
@@ -1153,6 +1163,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		for (const sub of this._subscriptions) {
 			try { sub.dispose(); } catch { /* ignore */ }
 		}
+		this._policyRetryCache.clear();
 		this._subscriptions.length = 0;
 		this._onDidChangeChatInfoEmitter.dispose();
 		this.contextUsage.dispose();
@@ -1855,6 +1866,28 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			const endpoint = auth.endpoint ?? (protocol === "responses"
 				? this.backend.responsesEndpoint
 				: this.backend.chatCompletionsEndpoint);
+			ctx.isRealTurn = isRealTurn;
+			// Deterministic request key excluding dynamic timestamps (e.g. Persistent clock).
+			ctx.policyKey = isRealTurn
+				? createHash("sha256")
+					.update(endpoint).update("\0")
+					.update(auth.accountId ?? "").update("\0")
+					.update(variant.id).update("\0")
+					.update(wellFormedJsonStringify(requestBody))
+					.digest("hex")
+				: undefined;
+			if (ctx.policyKey) {
+				const cached = this._policyRetryCache.get(ctx.policyKey);
+				if (cached) {
+					const now = Date.now();
+					if (now < cached.expiresAt && now < cached.maxExpiresAt) {
+						cached.expiresAt = Math.min(cached.maxExpiresAt, now + POLICY_RETRY_GAP_MS);
+						this.log("policy.host_retry_short_circuited", { model: variant.id, protocol });
+						throw this.blockedError(cached.message);
+					}
+					this._policyRetryCache.delete(ctx.policyKey);
+				}
+			}
 			// TTFT baseline: everything before the first streamed delta counts as
 			// server/transport latency from the user's point of view. The client
 			// pipeline between here and the socket is synchronous local work
@@ -1921,11 +1954,19 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 					const errorText = await response.text();
 					const errorMsg = this.backend.formatError(response.status, response.statusText, errorText);
 					this.log("api.error", { status: response.status, body: errorText.slice(0, 400) });
+					const status = response.status;
+					if (status !== 401) {
+						const parsed = parseApiErrorFields(errorText);
+						const policyKind = classifySafetyPolicyFailure(parsed?.code, parsed?.message ?? errorMsg);
+						if (policyKind) {
+							this.log("api.policy_blocked", { status, kind: policyKind, code: parsed?.code });
+							throw this.policyBlockError(policyKind, parsed?.message ?? errorMsg, ctx.policyKey, isRealTurn, true);
+						}
+					}
 					this.backend.notifyApiError(response.status, errorMsg);
 					// Semantic mapping (F-6): status → LanguageModelError category
 					// so the host can drive recovery UX (re-pick a vanished model,
 					// surface quota vs auth distinctly).
-					const status = response.status;
 					if (status === 404 || status === 410) {
 						throw vscode.LanguageModelError.NotFound(errorMsg);
 					}
@@ -2638,6 +2679,20 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 								});
 							}
 							if (type === "response.incomplete") {
+								const incompleteReason =
+									response?.incomplete_details && typeof response.incomplete_details === "object"
+										? (response.incomplete_details as { reason?: unknown }).reason
+										: undefined;
+								if (incompleteReason === "content_filter" && !hasText && !emittedCalls.size) {
+									this.log("responses.policy_blocked", {
+										event: type,
+										kind: "policy",
+										code: "content_filter",
+										emittedChars: 0,
+										emittedToolCalls: 0,
+									});
+									throw this.policyBlockError("policy", "response stopped by content_filter", ctx.policyKey, ctx.isRealTurn, true);
+								}
 								// Truncated but VALID — the host already holds the
 								// streamed parts, so throwing would discard usable
 								// output. Log why it stopped and keep draining.
@@ -2680,6 +2735,23 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 								void this.backend.showContextOverflowGuidance(detail);
 								throw new Error(
 									`${this.backend.errorLabel} context window exceeded: ${detail}`,
+								);
+							}
+							const policyKind = classifySafetyPolicyFailure(failure?.code, failure?.message);
+							if (policyKind) {
+								this.log("responses.policy_blocked", {
+									event: type,
+									kind: policyKind,
+									code: failure?.code,
+									emittedChars: ctx.emittedText.length,
+									emittedToolCalls: ctx.emittedToolCalls.length,
+								});
+								throw this.policyBlockError(
+									policyKind,
+									detail,
+									ctx.policyKey,
+									ctx.isRealTurn,
+									ctx.emittedText.length === 0 && ctx.emittedToolCalls.length === 0,
 								);
 							}
 							throw new Error(
@@ -3039,6 +3111,56 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
             ctx.completedToolCallIndices.add(idx);
         }
     }
+
+	private blockedError(message: string): Error {
+		return typeof vscode.LanguageModelError?.Blocked === "function"
+			? vscode.LanguageModelError.Blocked(message)
+			: new Error(message);
+	}
+
+	private policyBlockError(
+		kind: SafetyPolicyKind,
+		detail: string,
+		policyKey: string | undefined,
+		isRealTurn: boolean,
+		zeroOutput: boolean,
+	): Error {
+		const message = formatSafetyPolicyError(this.backend.errorLabel, kind, detail);
+		void this.backend.showSafetyPolicyGuidance?.(kind, detail);
+		if (policyKey && isRealTurn && zeroOutput) {
+			const now = Date.now();
+			for (const [k, entry] of this._policyRetryCache) {
+				if (now >= entry.expiresAt || now >= entry.maxExpiresAt) {
+					this._policyRetryCache.delete(k);
+				}
+			}
+			if (this._policyRetryCache.size >= POLICY_RETRY_CACHE_MAX) {
+				const oldest = this._policyRetryCache.keys().next().value;
+				if (oldest !== undefined) { this._policyRetryCache.delete(oldest); }
+			}
+			this._policyRetryCache.set(policyKey, {
+				message,
+				expiresAt: now + POLICY_RETRY_GAP_MS,
+				maxExpiresAt: now + POLICY_RETRY_MAX_MS,
+			});
+		}
+		return this.blockedError(message);
+	}
+}
+
+function parseApiErrorFields(body: string): { code?: string; message?: string } | undefined {
+	if (!body) { return undefined; }
+	try {
+		const parsed = JSON.parse(body) as { error?: { code?: unknown; message?: unknown } };
+		const err = parsed?.error;
+		if (!err || typeof err !== "object") { return undefined; }
+		return {
+			code: typeof err.code === "string" ? err.code : undefined,
+			message: typeof err.message === "string" ? err.message : undefined,
+		};
+	} catch {
+		return undefined;
+	}
 }
 
 /**

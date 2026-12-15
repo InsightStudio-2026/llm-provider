@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.109] - 2026-12-15
+
+- Classify upstream ChatGPT / Responses cybersecurity (Daybreak) and content-safety policy refusals (SSE/WS `error`, `response.failed`, zero-output `response.incomplete(content_filter)`, and non-401 HTTP blocks) into actionable `Blocked` errors with debounced guidance instead of generic mid-stream failures.
+- Short-circuit immediate byte-identical host retries for deterministic zero-output policy blocks (15s sliding window, 30s hard cap) so Copilot Agent Host 502 retries do not replay the same flagged payload 5 times; rephrased messages, model changes, or account switches bypass the cache immediately.
+
 ## [1.5.108] - 2026-12-15
 
 - Ship GLM-5.4 on the China Token Plan channel behind the existing key: GLM thinking dialect (enabled-only, low/high/max, default max), 868,928/131,072 window, native vision input; unpublished efforts fall back to the family default and the wire layer clamps disabled to enabled+low. The official GLM backend catalogue gains GLM-5.4 (native vision, Loop Transformer flagship).

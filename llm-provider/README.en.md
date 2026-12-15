@@ -31,6 +31,8 @@ Quota and model availability are separate. The adapter restores the original log
 
 ## GPT transport
 
+**1.5.109 — Clear upstream safety-policy errors.** OpenAI cybersecurity (Daybreak) and content-policy refusals are surfaced as explicit `Blocked` policy errors with actionable guidance rather than generic mid-stream failures, and immediate identical host retries after a zero-output refusal are short-circuited (15s sliding / 30s max) while rephrased turns, model changes, or account switches proceed immediately.
+
 GPT function tools allow omitted optional arguments. For example, `create_session` need not specify a workspace or context tier, and `write_agent` should use only one recipient selector. The host still validates arguments, model access and supported context tiers.
 
 Choose **Ultra** in the reasoning picker on models that advertise it. Ultra maps to the catalog's multi-agent effort and encourages the main agent to delegate independent work when permitted and supported by the host. It does not force delegation, select a child model, or imply Fast speed. Parallel work can consume additional quota.

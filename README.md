@@ -8,7 +8,7 @@
 
 ## 当前状态
 
-- 当前源码版本：**1.5.108**（[扩展清单](llm-provider/package.json) · [更新日志](llm-provider/CHANGELOG.md)）。更新源码不会自动升级已安装的扩展，请安装对应版本的 VSIX。
+- 当前源码版本：**1.5.109**（[扩展清单](llm-provider/package.json) · [更新日志](llm-provider/CHANGELOG.md)）。更新源码不会自动升级已安装的扩展，请安装对应版本的 VSIX。
 - 最低 VS Code 版本：**1.106.0**；具体功能还依赖宿主 API、Copilot 版本、账户和组织策略。历史隔离宿主验证不代表所有新版宿主都已验收。
 - 日常构建只有一个入口：[`llm-provider/`](llm-provider/)。
 - AGY 官方 CLI / ACP 集成目前**尚未实现**，不是已发布功能。

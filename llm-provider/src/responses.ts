@@ -602,6 +602,56 @@ export function isContextLengthFailure(
 	);
 }
 
+export type SafetyPolicyKind = "cybersecurity" | "policy";
+
+/** Classify upstream safety/cybersecurity refusals so the UI reports a clear
+ * policy block instead of a generic mid-stream failure and stops blind host retries. */
+export function classifySafetyPolicyFailure(
+	code: string | undefined,
+	message: string | undefined,
+): SafetyPolicyKind | undefined {
+	const c = (code ?? "").toLowerCase();
+	const m = (message ?? "").toLowerCase();
+	if (
+		c.includes("cyber") ||
+		m.includes("cybersecurity") ||
+		m.includes("daybreak") ||
+		m.includes("cyber permissive")
+	) {
+		return "cybersecurity";
+	}
+	if (
+		c === "content_policy_violation" ||
+		c === "content_filter" ||
+		c === "policy_violation" ||
+		c === "safety_violation" ||
+		c === "moderation_blocked" ||
+		m.includes("violates our usage polic") ||
+		m.includes("violating our usage polic") ||
+		m.includes("rejected by the safety system") ||
+		m.includes("content management policy") ||
+		m.includes("flagged by our content filter") ||
+		m.includes("blocked by our content filter") ||
+		m.includes("content policy violation")
+	) {
+		return "policy";
+	}
+	return undefined;
+}
+
+export function formatSafetyPolicyError(
+	errorLabel: string,
+	kind: SafetyPolicyKind,
+	detail: string,
+): string {
+	const raw = detail.trim();
+	const guidance =
+		kind === "cybersecurity"
+			? `${errorLabel} 请求被上游网络安全策略拦截（非网络或扩展故障，原样重试不会生效）。上下文中的安全/风控相关词条（如 C2、payload、篡改/权限等）可能触发误判，请改写表述、临时切换其他模型或新开会话继续。`
+			: `${errorLabel} 请求被上游内容安全策略拦截（非网络或扩展故障，原样重试不会生效）。请调整表述、临时切换其他模型或新开会话继续。`;
+	return raw ? `${guidance} 上游说明：${raw}` : guidance;
+}
+
 // ---------------------------------------------------------------------------
 // SSE transport parsing
 // ---------------------------------------------------------------------------

@@ -33,7 +33,7 @@ import type { Activity } from './chatgpt_window';
 import type { GptAccounts, GptSelection } from './chatgpt_accounts';
 import type { SpeedSample } from './chatgpt_metrics';
 import type { ModelBillingFacts } from "./model_description";
-import { applyChatGptRequestBodyHooks, applyPersistentMode, isContextLengthFailure } from "./responses";
+import { applyChatGptRequestBodyHooks, applyPersistentMode, isContextLengthFailure, type SafetyPolicyKind } from "./responses";
 import type { RequestKind } from "./request_kind";
 import { shouldForceThinkingNone } from "./request_kind";
 import { MAX_TOOLS_PER_REQUEST } from "./tool_limit";
@@ -324,6 +324,8 @@ export interface BackendDescriptor {
 	notifyApiError(status: number, summary: string): void;
 	/** Context-overflow guidance copy + actions (label/window injected). */
 	showContextOverflowGuidance(detail: string): Promise<void>;
+	/** Upstream safety/cybersecurity refusal guidance (debounced). */
+	showSafetyPolicyGuidance?(kind: SafetyPolicyKind, detail: string): Promise<void>;
 }
 
 /**
@@ -812,6 +814,7 @@ export function createChatGptDescriptor(
 	const diagnostics = new PrefixDiagnostics();
 	const network = new GptNetwork();
 	const routes = new GptRoutes(network, opts.log);
+	let lastPolicyGuidanceAt = 0;
 	const auth = new ChatGptAuthManager({
 		authPath: () => chatgptAuthPath(),
 		autoRefresh: () => chatgptConfig().get<boolean>("autoRefreshToken", true),
@@ -1190,6 +1193,24 @@ export function createChatGptDescriptor(
 				"Start New Chat",
 				"Show Log",
 			);
+			if (choice === "Start New Chat") {
+				void vscode.commands.executeCommand("workbench.action.chat.newChat");
+			} else if (choice === "Show Log") {
+				void vscode.commands.executeCommand("deepseekv4.showLog");
+			}
+		},
+
+		async showSafetyPolicyGuidance(kind: SafetyPolicyKind): Promise<void> {
+			const now = Date.now();
+			if (now - lastPolicyGuidanceAt < 30_000) {
+				return;
+			}
+			lastPolicyGuidanceAt = now;
+			const headline =
+				kind === "cybersecurity"
+					? "ChatGPT 请求被上游网络安全策略拦截（非网络或扩展故障，无需盲目重试）。上下文中的安全/风控词条（如 C2、payload、篡改/权限等）可能触发误判，建议改写表述、临时切换其他模型或新开会话。"
+					: "ChatGPT 请求被上游内容安全策略拦截（非网络或扩展故障，无需盲目重试）。建议调整表述、临时切换其他模型或新开会话。";
+			const choice = await vscode.window.showWarningMessage(headline, "Start New Chat", "Show Log");
 			if (choice === "Start New Chat") {
 				void vscode.commands.executeCommand("workbench.action.chat.newChat");
 			} else if (choice === "Show Log") {

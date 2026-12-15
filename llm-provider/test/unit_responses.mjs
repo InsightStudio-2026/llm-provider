@@ -16,6 +16,8 @@ import {
 	applyChatGptRequestBodyHooks,
 	extractResponsesStreamFailure,
 	isContextLengthFailure,
+	classifySafetyPolicyFailure,
+	formatSafetyPolicyError,
 } from "../out/responses.js";
 
 let passed = 0;
@@ -555,6 +557,26 @@ console.log("isContextLengthFailure:");
 	assertOk("unsupported param → NOT context failure", isContextLengthFailure("unsupported_parameter", "Unsupported parameter: truncation") === false);
 	assertOk("store contract → NOT context failure", isContextLengthFailure(undefined, "Store must be set to false") === false);
 	assertOk("content filter → NOT context failure", isContextLengthFailure("content_policy_violation", "flagged by content filter") === false);
+}
+
+console.log("");
+console.log("classifySafetyPolicyFailure & formatSafetyPolicyError:");
+{
+	const cyberMsg = "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.";
+	assertOk("OpenAI Daybreak cybersecurity message → cybersecurity", classifySafetyPolicyFailure(undefined, cyberMsg) === "cybersecurity");
+	assertOk("cyber code alone → cybersecurity", classifySafetyPolicyFailure("cybersecurity_risk", undefined) === "cybersecurity");
+	assertOk("content_policy_violation code → policy", classifySafetyPolicyFailure("content_policy_violation", "blocked") === "policy");
+	assertOk("content_filter code → policy", classifySafetyPolicyFailure("content_filter", undefined) === "policy");
+	assertOk("usage policy message → policy", classifySafetyPolicyFailure(undefined, "Your request violates our usage policies.") === "policy");
+	assertOk("context length → NOT policy", classifySafetyPolicyFailure("context_length_exceeded", "exceeds the context window") === undefined);
+	assertOk("rate limit → NOT policy", classifySafetyPolicyFailure("rate_limit_exceeded", "Too many requests") === undefined);
+	assertOk("generic bad param → NOT policy", classifySafetyPolicyFailure("invalid_request_error", "Unsupported parameter") === undefined);
+
+	const formattedCyber = formatSafetyPolicyError("ChatGPT", "cybersecurity", cyberMsg);
+	assertOk("cyber formatted carries clear guidance", formattedCyber.includes("上游网络安全策略拦截") && formattedCyber.includes("原样重试不会生效"));
+	assertOk("cyber formatted preserves upstream Daybreak detail", formattedCyber.includes("Daybreak access"));
+	const formattedPolicy = formatSafetyPolicyError("ChatGPT", "policy", "blocked by filter");
+	assertOk("policy formatted carries clear guidance", formattedPolicy.includes("上游内容安全策略拦截") && formattedPolicy.includes("blocked by filter"));
 }
 
 // ---------------------------------------------------------------------------

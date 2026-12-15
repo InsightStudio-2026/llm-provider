@@ -27,8 +27,17 @@ const vscode = {
 	LanguageModelChatMessageRole: { User: 1, Assistant: 2 },
 	LanguageModelChatToolMode: { Required: 2 },
 	LanguageModelDataPart: { json: (value, mimeType) => ({ value, mimeType }) },
-	window: { showErrorMessage: async () => undefined, showWarningMessage: async () => undefined },
+	LanguageModelError: {
+		Blocked: (msg) => Object.assign(new Error(msg), { code: "Blocked" }),
+		NotFound: (msg) => Object.assign(new Error(msg), { code: "NotFound" }),
+		NoPermissions: (msg) => Object.assign(new Error(msg), { code: "NoPermissions" }),
+	},
+	window: {
+		showErrorMessage: async () => undefined,
+		showWarningMessage: async (msg) => { warnings.push(msg); return undefined; },
+	},
 };
+const warnings = [];
 const authMock = {
 	ChatGptAuthManager: class {
 		async ensureFreshAsync() { return { token: "fixture-token", accountId: "fixture-account" }; }
@@ -38,6 +47,7 @@ const authMock = {
 let sent = [];
 let streamMode = "normal";
 let fixtureEvents;
+let fixtureHttpError;
 let responsesUsage;
 let responseHeaders;
 const skillCases = [
@@ -122,6 +132,10 @@ async function mockFetch(url, init) {
 			{ type: "response.completed", response: {} },
 		];
 		sse = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
+	}
+	if (fixtureHttpError) {
+		const { status, body } = fixtureHttpError;
+		return new Response(body, { status, statusText: "Bad Request" });
 	}
 	if (fixtureEvents) sse = fixtureEvents.map(event => `data: ${JSON.stringify(event)}\n\n`).join("");
 	return new Response(sse, { status: 200, headers: responseHeaders });
@@ -1030,6 +1044,57 @@ await check('panel stop sends response.interrupt for the active upstream generat
 		assert.deepEqual(mock.frames[1], { type: 'response.interrupt', response_id: 'resp_inflight', mode: 'discard_partial_items' });
 		assert.equal(mock.connections[0].readyState, 3); assert.equal(sent.length, 0);
 	} finally { mock.routes.dispose(); b.dispose(); }
+});
+await check('safety/cybersecurity refusals surface clear Blocked guidance and short-circuit identical host retries', async () => {
+	const cyberMsg = 'This content was flagged for possible cybersecurity risk. Apply for Daybreak access before retrying.';
+	const b = createChatGptDescriptor({ log() {} });
+	const provider = new DeepSeekV4ChatModelProvider({ ...b, findVariant: async () => astra, listModels: async () => [astra] }, secrets, 'test', { appendLine() {}, append() {}, info() {}, warn() {}, error() {} }, { get: () => undefined, update: async () => {} });
+	const token = { isCancellationRequested: false, onCancellationRequested: disposable };
+	const historyA = [
+		{ role: 1, content: [new vscode.LanguageModelTextPart('You are an expert AI programming assistant')] },
+		{ role: 1, content: [new vscode.LanguageModelTextPart('Verify C2 payload revocation')] },
+	];
+	const historyB = [
+		{ role: 1, content: [new vscode.LanguageModelTextPart('You are an expert AI programming assistant')] },
+		{ role: 1, content: [new vscode.LanguageModelTextPart('Summarize project status')] },
+	];
+	sent = []; warnings.length = 0;
+	try {
+		fixtureEvents = [{ type: 'error', error: { code: 'api_error', message: cyberMsg } }];
+		await assert.rejects(
+			provider.provideLanguageModelChatResponse({ id: astra.id, name: astra.displayName }, historyA, {}, { report() {} }, token),
+			err => err.code === 'Blocked' && err.message.includes('上游网络安全策略拦截') && err.message.includes('Daybreak'),
+		);
+		assert.equal(sent.length, 1);
+		assert.equal(warnings.length, 1);
+		// Immediate identical host retry is short-circuited in 0ms without another upstream fetch or toast spam.
+		await assert.rejects(
+			provider.provideLanguageModelChatResponse({ id: astra.id, name: astra.displayName }, historyA, {}, { report() {} }, token),
+			err => err.code === 'Blocked' && err.message.includes('上游网络安全策略拦截'),
+		);
+		assert.equal(sent.length, 1, 'identical host retry must not hit upstream again');
+		assert.equal(warnings.length, 1, 'guidance toast stays debounced');
+		// Rephrased request must NOT be blocked by the previous turn's cache entry.
+		fixtureEvents = undefined;
+		await provider.provideLanguageModelChatResponse({ id: astra.id, name: astra.displayName }, historyB, {}, { report() {} }, token);
+		assert.equal(sent.length, 2, 'rephrased prompt reaches upstream');
+		// Zero-output response.incomplete content_filter surfaces Blocked instead of silent empty reply.
+		fixtureEvents = [{ type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'content_filter' }, output: [] } }];
+		await assert.rejects(
+			provider.provideLanguageModelChatResponse({ id: astra.id, name: astra.displayName }, [historyB[0], { role: 1, content: [new vscode.LanguageModelTextPart('filtered turn')] }], {}, { report() {} }, token),
+			err => err.code === 'Blocked' && err.message.includes('上游内容安全策略拦截'),
+		);
+		// Non-2xx HTTP policy block also surfaces Blocked clearly.
+		fixtureEvents = undefined;
+		fixtureHttpError = { status: 400, body: JSON.stringify({ error: { code: 'content_policy_violation', message: 'Your request violates our usage policies.' } }) };
+		await assert.rejects(
+			provider.provideLanguageModelChatResponse({ id: astra.id, name: astra.displayName }, [historyB[0], { role: 1, content: [new vscode.LanguageModelTextPart('http policy turn')] }], {}, { report() {} }, token),
+			err => err.code === 'Blocked' && err.message.includes('上游内容安全策略拦截'),
+		);
+	} finally {
+		fixtureEvents = undefined; fixtureHttpError = undefined;
+		provider.dispose(); b.dispose();
+	}
 });
 gpt.dispose();
 console.log(`\n=== Provider effort: ${passed} passed, ${failed} failed (mock network/auth only) ===`);
