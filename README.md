@@ -8,7 +8,7 @@
 
 ## 当前状态
 
-- 当前源码版本：**1.5.105**（[扩展清单](llm-provider/package.json) · [更新日志](llm-provider/CHANGELOG.md)）。更新源码不会自动升级已安装的扩展，请安装对应版本的 VSIX。
+- 当前源码版本：**1.5.106**（[扩展清单](llm-provider/package.json) · [更新日志](llm-provider/CHANGELOG.md)）。更新源码不会自动升级已安装的扩展，请安装对应版本的 VSIX。
 - 最低 VS Code 版本：**1.106.0**；具体功能还依赖宿主 API、Copilot 版本、账户和组织策略。历史隔离宿主验证不代表所有新版宿主都已验收。
 - 日常构建只有一个入口：[`llm-provider/`](llm-provider/)。
 - AGY 官方 CLI / ACP 集成目前**尚未实现**，不是已发布功能。
@@ -81,7 +81,7 @@ code --install-extension .\llm-provider\llm-provider-<version>.vsix
 
 支持的模型可在 **Speed** 中切换 Standard / Fast，并在思考强度中选择 **Ultra**，让主智能体按需委派独立任务。**Persistent** 是独立的时间预算推理模式，不能叠加固定思考强度。若模型只出现在其他已挂载账号的目录中，说明会显示在悬浮提示里，不改变模型名称或对话绑定。
 
-GPT 面板按账号汇总各窗口近 30 分钟的缓存命中率、速度与传输情况；Fast 回执缺失时显示「未确认」。
+GPT 面板按账号汇总各窗口近 30 分钟的缓存命中率、速度与传输情况，并展示系统指令本地估算、续轮缓存差额及原始 `service_tier` 回执；Fast 回执缺失或回报 `default` 时不视作已确认加速。GPT 请求与官方 Codex 对齐，将系统指令作为首条 `developer` 消息放进 `input` 以纳入前缀缓存，同时发送 `x-codex-routing-hint`。
 
 `llmProvider.chatgpt.transport` 默认 `shadow`，实际仍走 HTTP，只在本地评估增量传输。选择 `auto` 或 `websocket` 可尝试长连接和工具续轮增量传输，不支持断线后续写已中断的回答。详见[扩展使用说明](llm-provider/README.md)和[多账号规格与验收步骤](llm-provider/docs/GPT_MULTI_ACCOUNT.md)。
 

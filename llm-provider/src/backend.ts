@@ -33,7 +33,7 @@ import type { Activity } from './chatgpt_window';
 import type { GptAccounts, GptSelection } from './chatgpt_accounts';
 import type { SpeedSample } from './chatgpt_metrics';
 import type { ModelBillingFacts } from "./model_description";
-import { applyChatGptRequestBodyHooks, applyPersistentMode } from "./responses";
+import { applyChatGptRequestBodyHooks, applyPersistentMode, isContextLengthFailure } from "./responses";
 import type { RequestKind } from "./request_kind";
 import { shouldForceThinkingNone } from "./request_kind";
 import { MAX_TOOLS_PER_REQUEST } from "./tool_limit";
@@ -138,6 +138,8 @@ export interface BackendFeatures {
 export interface HeadersRequestContext {
 	/** Host conversation id (BYOK bridge `_conversationId`). */
 	readonly conversationId?: unknown;
+	readonly model?: string;
+	readonly serviceTier?: string;
 	/** Whether the host history ends with a user message — a NEW turn.
 	 * Sticky turn state must not leak across turns (codex contract). */
 	readonly isNewTurn?: boolean;
@@ -991,6 +993,9 @@ export function createChatGptDescriptor(
 				originator,
 				"User-Agent": `${originator}/${chatgptConfig().get<string>("clientVersion") || DEFAULT_CLIENT_VERSION} (Windows 11; x86_64)`,
 			};
+			if (request?.model && /^[a-zA-Z0-9_.-]{1,128}$/.test(request.model)) {
+				headers['x-codex-routing-hint'] = `model=${request.model}${request.serviceTier === 'priority' ? ';tier=priority' : ''}`;
+			}
 			// Cache-affinity contract (§2.7, codex-rs build_session_headers):
 			// "ChatGPT derives cache affinity from the Responses session-id
 			// header". Same value as the body's prompt_cache_key. The sticky
@@ -1166,6 +1171,10 @@ export function createChatGptDescriptor(
 				void vscode.window.showErrorMessage(
 					`ChatGPT credentials were rejected (401). ${summary} Re-login via the Codex desktop app or "codex login", then retry.`,
 				);
+				return;
+			}
+			if (status === 400 && isContextLengthFailure(undefined, summary)) {
+				void this.showContextOverflowGuidance(summary);
 				return;
 			}
 			if (status === 429) {

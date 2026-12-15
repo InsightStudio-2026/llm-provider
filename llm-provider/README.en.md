@@ -35,7 +35,9 @@ GPT function tools allow omitted optional arguments. For example, `create_sessio
 
 Choose **Ultra** in the reasoning picker on models that advertise it. Ultra maps to the catalog's multi-agent effort and encourages the main agent to delegate independent work when permitted and supported by the host. It does not force delegation, select a child model, or imply Fast speed. Parallel work can consume additional quota.
 
-The GPT tab compares the requested speed with the terminal response's `service_tier` for the last conversation call across windows. Unconfirmed does not mean downgraded. End-to-end rates include waiting; output-phase estimates divide total output tokens by time from first delta to completion and can include reasoning and tool calls. Medians group requests by model, selected effort, and requested speed, not by confirmed service tier.
+The GPT tab compares the requested speed with the terminal response's `service_tier` (including the raw receipt value) for the last conversation call across windows. Unconfirmed or `default` receipts are not treated as confirmed acceleration. The tab also shows a local estimate for system instructions and the per-lane `previous input − cached` gap across verified append-only continuations. End-to-end rates include waiting; output-phase estimates divide total output tokens by time from first delta to completion and can include reasoning and tool calls. Medians group requests by model, selected effort, and requested speed, not by confirmed service tier.
+
+GPT subscription requests (HTTP and WebSocket) place system instructions as the leading `developer` message inside `input`—matching Codex—and send `x-codex-routing-hint`, keeping system instructions eligible for prefix caching. Local token estimation no longer double-counts tool schemas or blocks near-limit turns and compaction based on a skewed cross-session char ratio.
 
 For GPT models with Fast support, choose **Standard** or **Fast** (higher usage) under **Speed** on the model card. VS Code pairs the standard and `-fast` entries from the same vendor when both are visible. Older hosts may list them separately.
 

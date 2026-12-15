@@ -253,7 +253,13 @@ for (const [label, variant, kind, override, picker, expected] of cases) {
 await check("Fast and Standard turns preserve model and effort without sharing a speed switch", async () => {
 	const options = { modelConfiguration: { reasoningEffort: "high" } };
 	const fast = { ...astra, id: `${astra.id}-fast`, serviceTier: "priority" };
-	const [quick, standard] = [(await request(gpt, fast, "main-agent", options)).body, (await request(gpt, astra, "main-agent", options)).body];
+	const quick = (await request(gpt, fast, 'main-agent', options)).body;
+	assert.equal(sent[0].headers['x-codex-routing-hint'], `model=${astra.apiModel};tier=priority`);
+	const standard = (await request(gpt, astra, 'main-agent', options)).body;
+	assert.equal(sent[0].headers['x-codex-routing-hint'], `model=${astra.apiModel}`);
+	assert.equal(standard.instructions, undefined);
+	assert.equal(standard.input[0].role, 'developer');
+	assert.equal(standard.input[0].content[0].text, prompts['main-agent']);
 	assert.equal(quick.service_tier, "priority");
 	assert.equal(Object.hasOwn(standard, "service_tier"), false);
 	assert.equal(quick.model, astra.apiModel);
@@ -268,17 +274,17 @@ await check('Ultra is a picker mode, not a wire effort; proactive delegation req
 	const main = (await request(gpt, model, 'main-agent', options)).body;
 	assert.equal(main.reasoning.effort, 'xhigh');
 	assert.equal(main.service_tier, 'priority');
-	assert.ok(main.instructions.startsWith(prompts['main-agent']));
-	assert.match(main.instructions, /Ultra:.*task tool/);
+	assert.ok(main.input[0].content[0].text.startsWith(prompts['main-agent']));
+	assert.match(main.input[0].content[0].text, /Ultra:.*task tool/);
 	for (const [kind, opts] of [['chat-title', options], ['conversation-summarizer', options],
 		['main-agent', { ...options, tools: [] }], ['main-agent', { ...options, modelOptions: { isSubagent: true } }]]) {
 		const { body } = await request(gpt, model, kind, opts);
-		assert.equal(body.instructions, prompts[kind]);
+		assert.equal(body.input[0].content[0].text, prompts[kind]);
 		assert.notEqual(body.reasoning.effort, 'ultra');
 	}
 	const override = (await request(gpt, model, 'main-agent', { ...options, modelOptions: { reasoningEffort: 'max' } })).body;
 	assert.equal(override.reasoning.effort, 'max');
-	assert.equal(override.instructions, prompts['main-agent']);
+	assert.equal(override.input[0].content[0].text, prompts['main-agent']);
 	assert.equal((await request(gpt, astra, 'main-agent', options)).body.reasoning.effort, 'medium');
 });
 await check('Only terminal service_tier confirms speed, independently of token usage or a Fast request', async () => {
@@ -883,6 +889,44 @@ await check('shadow never dials; only verified append-only history qualifies for
 		}
 	} finally { fixtureEvents = undefined; mock.routes.dispose(); b.dispose(); }
 });
+await check('shadow tracks per-lane cache gap repeats and omits gap when prefix changes', async () => {
+	const speeds = [];
+	const b = createChatGptDescriptor({ log() {}, onSpeed: (_, s) => speeds.push(s) });
+	const mock = mockRoutes(b, () => {});
+	const call2 = { type: 'function_call', status: 'completed', id: 'fc_2', call_id: 'call_2', name: 'fixture', arguments: '{ "n": 2 }' };
+	const loop2 = [
+		...loop,
+		{ role: 2, content: [new vscode.LanguageModelToolCallPart('call_2', 'fixture', { n: 2 })] },
+		{ role: 1, content: [new vscode.LanguageModelToolResultPart('call_2', [new vscode.LanguageModelTextPart('result-2')])] },
+	];
+	try {
+		fixtureEvents = [{ type: 'response.completed', response: { id: 'resp_1', service_tier: 'default', output: [call], usage: { input_tokens: 1000, output_tokens: 10, input_tokens_details: { cached_tokens: 0 } } } }];
+		await request({ ...b, routes: mock.routes }, astra, 'main-agent', wsOptions);
+		fixtureEvents = [{ type: 'response.completed', response: { id: 'resp_2', service_tier: 'default', output: [call2], usage: { input_tokens: 1200, output_tokens: 10, input_tokens_details: { cached_tokens: 997 } } } }];
+		await request({ ...b, routes: mock.routes }, astra, 'main-agent', wsOptions, loop);
+		fixtureEvents = [{ type: 'response.completed', response: { id: 'resp_3', service_tier: 'default', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }], usage: { input_tokens: 1400, output_tokens: 10, input_tokens_details: { cached_tokens: 1197 } } } }];
+		await request({ ...b, routes: mock.routes }, astra, 'main-agent', wsOptions, loop2);
+		assert.equal(speeds[0].gap, undefined);
+		assert.equal(speeds[0].tierReceipt, 'default');
+		assert.ok(speeds[0].systemEstimate > 0);
+		assert.deepEqual([speeds[1].gap, speeds[1].repeats], [3, 1]);
+		assert.deepEqual([speeds[2].gap, speeds[2].repeats], [3, 2]);
+	} finally { fixtureEvents = undefined; mock.routes.dispose(); b.dispose(); }
+});
+await check('local token estimate does not double-count tools or falsely block near-limit or compaction turns', async () => {
+	const tight = { ...astra, maxInputTokens: 200 };
+	const bigTool = { name: 'big_tool', description: 'd'.repeat(240), inputSchema: { type: 'object', properties: { p: { type: 'string', description: 'x'.repeat(240) } } } };
+	// Tool chars ~550 â†’ ~184 tokens at 3.0 chars/token; messages ~100 chars â†’ ~34 tokens.
+	// Total EMA estimate (~218) exceeds 200, AND old double-count was ~402, but conservative 6-char floor (~109) is well within 200.
+	const { snapshot, logs } = await request(gpt, tight, 'main-agent', { tools: [bigTool] });
+	assert.ok(snapshot.estimatedToolTokens > 150, 'tool tokens recorded');
+	assert.ok(snapshot.estimatedMessageTokens < 100, 'message tokens do not include tools');
+	assert.ok(logs.some(l => l.startsWith('ctxusage.estimate_over_limit')), 'high estimate logged without blocking');
+	// Genuinely impossible payload (> 6 chars/token floor) still blocks normal turns, but never blocks compaction.
+	const huge = [{ role: 1, content: [new vscode.LanguageModelTextPart('a'.repeat(1500))] }];
+	await assert.rejects(request(gpt, tight, 'main-agent', {}, huge), /Message exceeds token limit/);
+	await request(gpt, tight, 'conversation-summarizer', {}, huge);
+});
 await check('WS prewarm, one generation, tool-only delta, explicit lost anchor â†’ full HTTP with original tools', async () => {
 	const b = createChatGptDescriptor({ log() {} });
 	const mock = mockRoutes(b, (frame, emit) => {
@@ -896,7 +940,8 @@ await check('WS prewarm, one generation, tool-only delta, explicit lost anchor â
 		assert.equal(first.parts.filter(p => p.callId === 'call_1').length, 1);
 		assert.equal(mock.frames.length, 2);
 		assert.equal(mock.frames[0].generate, false);
-		assert.ok(mock.frames[0].input.every(i => i.role === 'developer'));
+		assert.deepEqual(mock.frames[0].input, [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: prompts['main-agent'] }] }]);
+		assert.equal(mock.frames[1].input.some(i => i.role === 'developer'), false);
 		assert.equal(mock.frames[1].previous_response_id, 'resp_warm');
 		assert.equal(mock.frames[1].store, false);
 		assert.equal(mock.frames[1].input.at(-1).role, 'user');
@@ -906,6 +951,8 @@ await check('WS prewarm, one generation, tool-only delta, explicit lost anchor â
 		assert.deepEqual(mock.frames[2].input, [result]);
 		assert.equal(mock.frames[2].client_metadata['x-codex-turn-state'], 'fixture-state');
 		assert.equal(fallback.body.previous_response_id, undefined);
+		assert.equal(fallback.body.instructions, undefined);
+		assert.deepEqual(fallback.body.input.filter(i => i.role === 'developer'), mock.frames[0].input);
 		assert.equal(fallback.body.input.at(-1).call_id, 'call_1');
 		assert.ok(fallback.body.input.some(i => i.role === 'user'));
 		for (const frame of [...mock.frames, fallback.body]) {
@@ -930,6 +977,8 @@ await check('WS Fast continues from done items when the terminal snapshot omits 
 		await request(backend, fast, 'main-agent', wsOptions, [], true);
 		const done = await request(backend, fast, 'main-agent', wsOptions, loop, true);
 		assert.equal(mock.connections.length, 1);
+		assert.equal(mock.connections[0].headers['x-codex-routing-hint'], `model=${fast.apiModel};tier=priority`);
+		assert.equal(mock.frames[0].input.filter(i => i.role === 'developer').length, 1);
 		assert.equal(mock.frames[1].previous_response_id, 'resp_first');
 		assert.deepEqual(mock.frames[1].input, [result]);
 		assert.equal(mock.frames[1].service_tier, 'priority');

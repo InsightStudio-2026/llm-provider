@@ -393,6 +393,12 @@ export function applyChatGptRequestBodyHooks(
 ): Record<string, unknown> {
 	body.store = false;
 	delete body.max_output_tokens;
+	// Codex puts its base instructions in the cacheable input on both transports.
+	// Only the system text extracted by the shared builder is promoted, never user/tool data.
+	if (typeof body.instructions === 'string' && body.instructions && Array.isArray(body.input)) {
+		body.input.unshift({ type: 'message', role: 'developer', content: [{ type: 'input_text', text: body.instructions }] });
+		delete body.instructions;
+	}
 	const reasoning = body.reasoning as { effort?: unknown } | undefined;
 	// Requesting a summary is pointless (and contradictory) when thinking
 	// is explicitly disabled — auxiliary kinds forced to "none" stay clean.

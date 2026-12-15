@@ -2451,7 +2451,7 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 			a.recordSpeed(account, { ...timing, at: at - 3, requested: 'Fast', reported: 'Fast' });
 			a.recordSpeed(account, { ...timing, at: at - 2, requested: 'Fast', reported: 'unknown', output: undefined });
 			b.recordSpeed(account, { ...timing, at: at - 1, requested: 'Fast', reported: 'Fast', effort: 'low', output: 5000 });
-			b.recordSpeed(account, { ...timing, at, requested: 'Fast', reported: 'Standard' });
+			b.recordSpeed(account, { ...timing, at, requested: 'Fast', reported: 'Standard', tierReceipt: 'default', systemEstimate: 43000, gap: 3, repeats: 2 });
 			a.recordTurnUsage(100, 1, 0, false, account, { route: 'shadow', eligible: false, bytes: 1024, estimate: 2048 });
 			b.recordTurnUsage(300, 1, 240, true, account, { route: 'shadow', eligible: true, bytes: 4096, estimate: 1024 });
 			await Promise.all([a.shutdown(), b.shutdown()]);
@@ -2461,7 +2461,8 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 				await vi.waitFor(() => expect(tooltip()).toContain('2 次请求 · 输入 400 · 输出 2 · 缓存命中 240（60.0%）'));
 				await idle.sync();
 				expect(tooltip()).toContain('**工具续轮** 80.0%');
-				expect(tooltip()).toContain('服务端回报 **Standard**（未按 Fast 执行）');
+				expect(tooltip()).toContain('服务端回报 **Standard**（`default`） · 未确认加速');
+				expect(tooltip()).toContain('系统指令约 43,000 tokens（本地估算） · 上轮输入 − 本轮命中：3（连续 2 轮相同）');
 				expect(tooltip()).toContain('输出阶段（正文、工具） 1.00 s · 估算 80.0 tk/s');
 				expect(tooltip()).toContain('Fast 请求 4 · 确认 Fast 2 · Standard 1 · 未确认 1');
 				expect(tooltip()).toContain('Standard 20.0 tk/s（1 次） · Fast 40.0 tk/s（2 次）');

@@ -1,4 +1,5 @@
-import { Continuation, digest, type Anchor, type Item, type Transfer, type TransportMode } from './chatgpt_continuation';
+import { Continuation, digest, type Anchor, type CacheGap, type Item, type Transfer, type TransportMode } from './chatgpt_continuation';
+import type { ResponsesUsage } from './responses';
 import { CodexSocket, dialCodex, LostAnchor, SafeFallback, type Dial } from './chatgpt_socket';
 import type { GptHttpRequest, GptNetwork } from './chatgpt_http';
 import type { GptProgress } from './chatgpt_progress';
@@ -41,7 +42,7 @@ export class GptRoutes {
 	begin(req: RouteRequest): Route | undefined {
 		const key = digest(req.conversation);
 		const owner = digest([req.headers.Authorization, req.headers['ChatGPT-Account-ID'], req.variant,
-			req.headers['session-id'], req.headers['User-Agent']]);
+			req.headers['session-id'], req.headers['User-Agent'], req.headers['x-codex-routing-hint']]);
 		let lane = this.lanes.get(key);
 		if (lane?.busy) { return; } // Parallel work must not steal a socket or update its anchor.
 		if (lane && (lane.owner !== owner || lane.mode !== req.mode)) {
@@ -164,11 +165,25 @@ export class Route {
 		if (this.finished) { return; }
 		this.finished = true;
 		try {
+			const usage = response?.usage as ResponsesUsage | undefined;
+			const input = usage?.input_tokens, cached = usage?.input_tokens_details?.cached_tokens;
+			let gap: CacheGap | undefined;
+			// Compare only verified append-only history in this lane, never adjacent log rows.
+			if (this.plan.delta && this.previous?.inputTokens !== undefined && input !== undefined && cached !== undefined &&
+				Number.isSafeInteger(input) && Number.isSafeInteger(cached) && cached >= 0 && cached <= input) {
+				const value = this.previous.inputTokens - cached;
+				const prior = this.previous.gap;
+				gap = { gap: value, repeats: prior?.gap === value ? prior.repeats + 1 : 1 };
+			}
 			if (this.route === 'shadow' || (this.isSocket && this.lane.socket?.ready)) {
 				this.lane.anchor = this.plan.anchor(response);
+				if (this.lane.anchor && input !== undefined && Number.isSafeInteger(input) && input > 0) {
+					this.lane.anchor.inputTokens = input;
+					this.lane.anchor.gap = gap;
+				}
 			}
 			if (!this.lane.anchor) { this.lane.socket?.close(); this.lane.socket = undefined; }
-			return { route: this.route, eligible: !!this.plan.delta, bytes: this.wsBytes + httpBytes, estimate: this.estimate };
+			return { route: this.route, eligible: !!this.plan.delta, bytes: this.wsBytes + httpBytes, estimate: this.estimate, gap };
 		} finally { this.release(); }
 	}
 }

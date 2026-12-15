@@ -2,6 +2,12 @@
 
 # Changelog
 
+## [1.5.106] - 2026-12-14
+
+- Move GPT subscription system instructions from top-level `instructions` into the leading `developer` message in `input` to match Codex (eliminating the full-system-prompt cache gap observed in controlled A/B tests), send `x-codex-routing-hint`, and keep WebSocket prewarm single-copy.
+- Surface raw `service_tier` receipts, local system-instruction token estimates, and per-lane `previous input − cached` cache gaps with consecutive repeat counts in `gpt.speed` and the GPT tooltip.
+- Fix local pre-request token estimation double-counting tool schemas and over-eagerly rejecting near-limit turns or compaction (`conversation-summarizer`) under a skewed cross-session char ratio; show context overflow guidance on upstream GPT HTTP 400 context errors.
+
 ## [1.5.105] - 2026-12-13
 
 - GPT subscription function tools now send `strict: false` to opt out of automatic strict normalization. Preserve composed schemas such as mutually exclusive `oneOf` branches across HTTP and WebSocket without changing other backends.

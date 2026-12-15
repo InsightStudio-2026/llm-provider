@@ -381,6 +381,11 @@ console.log("Case 10: ChatGPT request-body hooks — both directions");
         });
         const hooked = applyChatGptRequestBodyHooks(gptBody, { thinking: true });
         assertOk("GPT body carries store:false", hooked.store === false);
+        assertOk("GPT does not send a separate instructions field", !Object.hasOwn(hooked, 'instructions'));
+        assertDeep("GPT warms the system text in the cacheable input, exactly once", hooked.input, [
+                { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'sys' }] },
+                { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
+        ]);
         assertDeep("GPT body adds reasoning.summary alongside effort", hooked.reasoning, { effort: "medium", summary: "auto" });
         // Summary lever OFF (operator setting): no summary requested —
         // probe 0.8.2 B2 proved the server then emits zero summary events.

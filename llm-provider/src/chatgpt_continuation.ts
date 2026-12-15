@@ -4,8 +4,9 @@ import { TOOL_RESULT_UNAVAILABLE } from './tool_pairing';
 
 export type TransportMode = 'http' | 'shadow' | 'auto' | 'websocket';
 export type Item = Record<string, unknown>;
-export interface Anchor { id: string; properties: string; prefix: string; length: number; calls: string[] }
-export interface Transfer { route: 'shadow' | 'full' | 'delta' | 'fallback'; eligible: boolean; bytes: number; estimate: number }
+export interface CacheGap { gap: number; repeats: number }
+export interface Anchor { id: string; properties: string; prefix: string; length: number; calls: string[]; inputTokens?: number; gap?: CacheGap }
+export interface Transfer { route: 'shadow' | 'full' | 'delta' | 'fallback'; eligible: boolean; bytes: number; estimate: number; gap?: CacheGap }
 
 export function digest(value: unknown) {
 	return createHash('sha256').update(wellFormedJsonStringify(value)).digest('hex');
@@ -62,9 +63,14 @@ export class Continuation {
 	constructor(body: Item, previous?: Anchor) {
 		const { input, instructions, ...settings } = body;
 		this.settings = settings;
-		this.input = Array.isArray(input) ? input : [];
-		this.instructions = instructions ? [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: instructions }] }] : [];
-		this.properties = digest({ ...settings, instructions });
+		const items: Item[] = Array.isArray(input) ? input : [];
+		// Split the leading developer item from the canonical HTTP input for generate:false.
+		// Include it in the settings fingerprint, never in both warmup and warmed frames.
+		const leading = !instructions && items[0]?.type === 'message' && items[0].role === 'developer';
+		this.instructions = instructions ? [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: instructions }] }]
+			: leading ? items.slice(0, 1) : [];
+		this.input = leading ? items.slice(1) : items;
+		this.properties = digest({ ...settings, instructions, prefix: this.instructions });
 		let prefix: string | undefined;
 		for (let i = 0; i < this.input.length; i++) {
 			this.inputBytes += this.append(this.input[i]) + (i ? 1 : 0);

@@ -21,7 +21,7 @@ import {
 } from "./backend";
 import type { BackendDescriptor, HeadersRequestContext } from "./backend";
 import type { GptProgress } from './chatgpt_progress';
-import { kindBits, reportedTier, type SpeedSample, type Tier } from './chatgpt_metrics';
+import { kindBits, reportedTier, tierReceipt, type SpeedSample, type Tier } from './chatgpt_metrics';
 import { CODEX_RESPONSES, GptHttpRequest, quotaFailure } from './chatgpt_http';
 import type { Route } from './chatgpt_routes';
 import { wellFormedJsonStringify } from "./well_formed";
@@ -226,6 +226,7 @@ class StreamContext {
 	firstDeltaAt = 0;
 	deltaKinds = 0;
 	reportedTier: Tier = 'unknown';
+	tierReceipt?: string;
 	terminalAt = 0;
 	/** Buffer for assembling streamed tool calls by index. */
 	readonly toolCallBuffers = new Map<number, { id?: string; name?: string; args: string }>();
@@ -1678,9 +1679,10 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
             // estimator and skew the chars/token ratio. countWireChars
             // deliberately skips image_url parts for the same reason.
             const imageTokenCount = this.backend.estimateImageTokens ? this.imageSizes(messages).reduce((sum, size) => sum + this.backend.estimateImageTokens!(size), 0) : imageCount * IMAGE_TOKENS_PER_IMAGE;
-            const requestInputChars = messageChars + toolChars + imageTokenCount * this._charsPerToken;
-            const inputTokenCount = Math.ceil(requestInputChars / this._charsPerToken);
+            const messageTokenCount = Math.ceil(messageChars / this._charsPerToken) + imageTokenCount;
             const toolTokenCount = Math.ceil(toolChars / this._charsPerToken);
+            const inputTokenCount = messageTokenCount + toolTokenCount;
+            const requestInputChars = messageChars + toolChars + imageTokenCount * this._charsPerToken;
             const tokenLimit = Math.max(1, effectiveMaxInput);
             // Publish a pre-request estimate so the QuickPick (and any
             // other reader) has something to show even if the request
@@ -1691,18 +1693,32 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
                 thinking: effectiveThinking,
                 maxInputTokens: effectiveMaxInput,
                 maxOutputTokens: effectiveMaxOutput,
-                estimatedMessageTokens: inputTokenCount,
+                estimatedMessageTokens: messageTokenCount,
                 estimatedToolTokens: toolTokenCount,
             });
-            if (inputTokenCount + toolTokenCount > tokenLimit) {
-                const estimated = inputTokenCount + toolTokenCount;
-                console.error("[LLM Provider] Message exceeds token limit", { total: estimated, tokenLimit });
+            // `_charsPerToken` is a shared EMA across conversations and can
+            // overestimate by 30–50% when a CJK session precedes a code/JSON one.
+            // Never let a rough heuristic block compaction or near-limit turns;
+            // only hard-reject locally when even a 6 chars/token floor exceeds
+            // the window, and let the authoritative upstream API decide the rest.
+            const conservativeMinTokens = Math.ceil((messageChars + toolChars) / 6) + imageTokenCount;
+            if (inputTokenCount > tokenLimit) {
+                this.log("ctxusage.estimate_over_limit", {
+                    estimated: inputTokenCount,
+                    conservativeMinTokens,
+                    tokenLimit,
+                    charsPerToken: Number(this._charsPerToken.toFixed(2)),
+                    kind,
+                });
+            }
+            if (kind !== "conversation-summarizer" && conservativeMinTokens > tokenLimit) {
+                console.error("[LLM Provider] Message exceeds token limit", { total: inputTokenCount, conservativeMinTokens, tokenLimit });
                 // Fire-and-forget the friendly dialog so the throw below still
                 // returns control to the host immediately. The user sees both
                 // (an error in the chat panel plus the actionable popup) — they
                 // can dismiss whichever they want.
                 void this.backend.showContextOverflowGuidance(
-                    `Estimated ${(estimated / 1000).toFixed(0)}K input tokens exceeds the ${(tokenLimit / 1000).toFixed(0)}K limit for ${model.name}.`,
+                    `Estimated ${(inputTokenCount / 1000).toFixed(0)}K input tokens exceeds the ${(tokenLimit / 1000).toFixed(0)}K limit for ${model.name}.`,
                 );
                 throw new Error("Message exceeds token limit.");
             }
@@ -1825,7 +1841,10 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			}
 			const abort = new AbortController();
 			const toolContinuation = !!messages.at(-1)?.content?.some(isToolResultPart);
-			ctx.requestHeaders = { conversationId: ctx.conversationId, isNewTurn: isNewTurnHistory(messages) };
+			ctx.requestHeaders = {
+				conversationId: ctx.conversationId, isNewTurn: isNewTurnHistory(messages), model: variant.apiModel,
+				serviceTier: typeof finalBody.service_tier === 'string' ? finalBody.service_tier : undefined,
+			};
 			if (token.isCancellationRequested) { throw new DOMException('Aborted', 'AbortError'); }
 			ctx.progress = this.backend.startProgress?.(auth, cancel);
 			ctx.progress?.images(sentImages, imageBytes);
@@ -1973,7 +1992,12 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			}
 			const transfer = route?.finish(requestAuth === auth ? ctx.completedResponse : undefined, http?.uploaded);
 			if (isRealTurn && ctx.terminalAt) {
+				const firstItem = Array.isArray(finalBody.input) ? finalBody.input[0] : undefined;
+				const system = firstItem?.role === 'developer' ? firstItem.content?.[0]?.text : undefined;
 				const sample: SpeedSample = {
+					tierReceipt: ctx.tierReceipt,
+					systemEstimate: typeof system === 'string' ? this.estimateText(system) : undefined,
+					...transfer?.gap,
 					at: ctx.terminalAt, model: variant.apiModel,
 					effort: variant.persistent ? 'persistent' : resolvedEffort ?? 'auto',
 					requested: finalBody.service_tier === 'priority' ? 'Fast' : 'Standard',
@@ -2571,7 +2595,8 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 							const response = evt.response as Record<string, unknown> | undefined;
 							if (gpt) {
 								ctx.terminalAt = Date.now();
-								ctx.reportedTier = reportedTier(response?.service_tier);
+								ctx.tierReceipt = tierReceipt(response?.service_tier);
+								ctx.reportedTier = reportedTier(ctx.tierReceipt);
 							}
 							if (gpt && response && type === 'response.completed') {
 								// Codex may omit output snapshots after streaming individual done items.

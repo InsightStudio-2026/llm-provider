@@ -60,7 +60,7 @@
   `auto` = 模型可用的最详细 summarizer。
 - effort 官方枚举超集：`none/minimal/low/medium/high/xhigh/max`
   （支持因模型而异）。**Ultra 是选择器模式，不是线上 effort**。从 1.5.100 起，仅当目录列出 `ultra` 时才加入普通及 Fast 模型的选择器。按 Codex 的 `resolve_reasoning_effort` 先取有效的 `multi_agent_reasoning_effort`，否则依次取 `max`、最后一个普通档、`medium`。只对有 `task` 的主会话候选追加委派提示；排除已识别的子任务、标题、摘要和 Persistent。宿主未传子任务标识时，依赖提示中的主代理限制和宿主权限，不能保证实际调度。
-- system 通道：顶层 `instructions` 字段（system 消息的官方等价）。
+- system 通道（1.5.106 修订）：与 Codex 0.177.4 `BaseInstructionsFragment` 一致，GPT 订阅请求把提取后的系统指令作为首条 `developer` 消息放入 `input` 并移除顶层 `instructions`，HTTP 与 WS 预热共用同一缓存前缀，同时附带 `x-codex-routing-hint` 头（2026-12-14 合成对照证实顶层 `instructions` 导致整段系统指令未计入 `cached_tokens`，移入首条 `developer` 后缺口由 2,070 降至 3）。DeepSeek Responses 保持顶层 `instructions` 不变。
 
 ### 2.3 SSE 流事件与 usage
 

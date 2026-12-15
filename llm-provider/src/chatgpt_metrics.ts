@@ -6,11 +6,19 @@ export interface SpeedSample {
 	effort: string;
 	requested: 'Fast' | 'Standard';
 	reported: Tier;
+	tierReceipt?: string;
+	systemEstimate?: number;
+	gap?: number;
+	repeats?: number;
 	elapsed: number;
 	first?: number;
 	output?: number;
 	kinds: number;
 	transport: 'HTTP' | 'WS 全量' | 'WS 增量';
+}
+
+export function tierReceipt(value: unknown): string | undefined {
+	return typeof value === 'string' && ['auto', 'priority', 'fast', 'default', 'standard', 'flex'].includes(value) ? value : undefined;
 }
 
 export function reportedTier(value: unknown): Tier {
@@ -31,7 +39,12 @@ export function cleanSpeed(s: SpeedSample): SpeedSample | undefined {
 		!count(s.kinds) || s.kinds > 7 || (s.output !== undefined && !count(s.output)) ||
 		(s.first !== undefined && (!count(s.first) || s.first > s.elapsed))) { return; }
 	const { at, model, effort, requested, reported, elapsed, first, output, kinds, transport } = s;
-	return { at, model, effort, requested, reported, elapsed, first, output, kinds, transport };
+	const result: SpeedSample = { at, model, effort, requested, reported, elapsed, first, output, kinds, transport };
+	const receipt = tierReceipt(s.tierReceipt);
+	if (receipt && reportedTier(receipt) === reported) { result.tierReceipt = receipt; }
+	if (count(s.systemEstimate)) { result.systemEstimate = s.systemEstimate; }
+	if (Number.isSafeInteger(s.gap) && count(s.repeats) && s.repeats) { result.gap = s.gap; result.repeats = s.repeats; }
+	return result;
 }
 
 function medianRate(rows: SpeedSample[]) {
@@ -53,8 +66,14 @@ export function speedMarkdown(rows: SpeedSample[]): string {
 	const kinds = [last.kinds & 1 && '正文', last.kinds & 2 && '推理', last.kinds & 4 && '工具'].filter(Boolean).join('、');
 	const phase = last.first === undefined ? undefined : last.elapsed - last.first;
 	const receipt = last.reported === 'unknown' ? '未确认' : last.reported;
+	const raw = tierReceipt(last.tierReceipt);
+	const prefix = [
+		last.systemEstimate !== undefined && `系统指令约 ${last.systemEstimate.toLocaleString()} tokens（本地估算）`,
+		last.gap !== undefined && `上轮输入 − 本轮命中：${last.gap.toLocaleString()}${(last.repeats ?? 0) > 1 ? `（连续 ${last.repeats} 轮相同）` : ''}`,
+	].filter(Boolean).join(' · ');
 	return `**最近请求** \`${last.model}\` · ${last.effort} · ${last.transport}\n\n` +
-		`请求 ${last.requested} · 服务端回报 **${receipt}**${last.requested === 'Fast' && last.reported === 'Standard' ? '（未按 Fast 执行）' : ''}\n\n` +
+		`请求 ${last.requested} · 服务端回报 **${receipt}**${raw ? `（\`${raw}\`）` : ''}${last.requested === 'Fast' && last.reported === 'Standard' ? ' · 未确认加速' : ''}\n\n` +
+		(prefix ? `${prefix}\n\n` : '') +
 		`首个增量 ${last.first === undefined ? '—' : seconds(last.first)} · 全程 ${seconds(last.elapsed)} · ${rate(last.elapsed)}\n\n` +
 		`输出阶段${kinds ? `（${kinds}）` : ''} ${phase === undefined ? '—' : seconds(phase)} · 估算 ${phase !== undefined && phase >= 100 ? rate(phase) : '—'}\n\n` +
 		`同模型 Fast 请求 ${fast.length} · 确认 Fast ${confirmed} · Standard ${standard} · 未确认 ${fast.length - confirmed - standard}\n\n` +
