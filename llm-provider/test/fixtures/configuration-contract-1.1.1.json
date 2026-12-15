@@ -453,7 +453,8 @@
           "qwen3.7-plus",
           "qwen3.6-plus",
           "decision-model-preview",
-          "deepseek-v4.1-flash-1017"
+          "deepseek-v4.1-flash-1017",
+          "glm-5.4"
         ]
       },
       "uniqueItems": true,

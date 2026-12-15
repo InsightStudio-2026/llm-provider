@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.108] - 2026-12-15
+
+- Ship GLM-5.4 on the China Token Plan channel behind the existing key: GLM thinking dialect (enabled-only, low/high/max, default max), 868,928/131,072 window, native vision input; unpublished efforts fall back to the family default and the wire layer clamps disabled to enabled+low. The official GLM backend catalogue gains GLM-5.4 (native vision, Loop Transformer flagship).
+
 ## [1.5.107] - 2026-12-15
 
 - Fix split LLM Provider tabs in multi-window Copilot Harness by sharing a local Gemini subscription catalogue per login scope. Read on first enumeration and every five seconds, expire after one hour, reset on identity change, and reject stale writes. No shared tokens or remaining balances.

@@ -18,7 +18,7 @@ export interface QwenCatalogEntry extends CatalogEntry {
 }
 export function knownVision(id: string): boolean | undefined {
 	id = id.split("/").at(-1)!;
-	if (/^(qwen4|qwen3\.[5-9]|qwen3-vl|qwen-vl|glm-.*v|glm-5\.3-flash|kimi-k2\.5)/i.test(id)) {
+	if (/^(qwen4|qwen3\.[5-9]|qwen3-vl|qwen-vl|glm-.*v|glm-5\.4|glm-5\.3-flash|kimi-k2\.5)/i.test(id)) {
 		return true;
 	}
 	if (/^(deepseek|qwen3-coder|glm-5\.3$)/i.test(id)) {
@@ -48,6 +48,7 @@ function protocol(id: string, thinking: boolean): QwenCatalogEntry["reasoningPro
 const PRETTY_NAMES: Readonly<Record<string, string>> = {
 	"decision-model-preview": "Decision Model (Preview)",
 	"deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
+	"glm-5.4": "GLM-5.4",
 };
 function defaults(id: string): QwenModel {
 	return {
@@ -58,8 +59,10 @@ function defaults(id: string): QwenModel {
 		// model has no published window and keeps the generic fallback.
 		// qwen4-max shares the 1M pool of the qwen3.5/3.7/3.8 flagships
 		// (991,808 in / 131,072 out per the Model Studio spec sheet).
-		maxInputTokens: /^qwen4|^qwen3\.[578]/.test(id) ? 991808 : /^qwen3\.6/.test(id) ? 1000000 : /^deepseek-v4/.test(id) ? 983040 : 131072,
-		maxOutputTokens: /^qwen4|^qwen3\.[578]/.test(id) ? 131072 : /^qwen3\.6/.test(id) ? 65536 : /^deepseek-v4/.test(id) ? 65536 : 8192,
+		// glm-5.4 rides GLM's 1M shared pool (868,928 in / 131,072 out, the
+		// same budgets the GLM backend publishes for its flagships).
+		maxInputTokens: /^qwen4|^qwen3\.[578]/.test(id) ? 991808 : /^qwen3\.6/.test(id) ? 1000000 : /^deepseek-v4/.test(id) ? 983040 : /^glm-5\.4$/.test(id) ? 868928 : 131072,
+		maxOutputTokens: /^qwen4|^qwen3\.[578]|^glm-5\.4$/.test(id) ? 131072 : /^qwen3\.6/.test(id) ? 65536 : /^deepseek-v4/.test(id) ? 65536 : 8192,
 		thinking: /^qwen[34]|^glm-|^deepseek-v4|^kimi-k3/.test(id),
 		imageInput: knownVision(id) ?? false,
 	};

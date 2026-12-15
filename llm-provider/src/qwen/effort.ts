@@ -5,7 +5,7 @@ export function effortSpec(model: QwenModel): QwenModel["thinkingEffort"] {
 		return model.thinkingEffort;
 	}
 	const id = model.id.split("/").at(-1)!;
-	if (/^glm-5\.3|^deepseek-v4/.test(id)) {
+	if (/^glm-5\.[34]|^deepseek-v4/.test(id)) {
 		return { levels: id.startsWith("glm") ? ["low", "high", "max"] : ["high", "max"], default: "max" };
 	}
 	if (/^glm-/.test(id)) {

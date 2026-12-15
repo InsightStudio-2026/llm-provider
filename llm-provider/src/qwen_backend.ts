@@ -262,10 +262,16 @@ export function createQwenDescriptor(
 			}
 			const enabled = (thinking as { type?: string } | undefined)?.type === "enabled";
 			if (entry.reasoningProtocol === "glm") {
+				// GLM-5.4/5.3 flagships reject thinking.type 'disabled' and any
+				// effort outside low/high/max; keep thinking enabled and clamp
+				// 'none' to 'low' (official migration guidance).
+				const alwaysEnabled = /^glm-5\.[34]/.test(entry.apiModel.split("/").at(-1)!);
+				const effective = alwaysEnabled && effort === "none" ? "low" : effort;
+				const thinkingEnabled = enabled || alwaysEnabled;
 				return {
 					...wire,
-					thinking: { type: enabled ? "enabled" : "disabled" },
-					...(enabled ? { reasoning_effort: effort } : {}),
+					thinking: { type: thinkingEnabled ? "enabled" : "disabled" },
+					...(thinkingEnabled ? { reasoning_effort: effective } : {}),
 				};
 			}
 			if (entry.reasoningProtocol === "effort") {

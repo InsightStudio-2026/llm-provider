@@ -48,6 +48,8 @@ Qwen 国内 Token 套餐和 GLM 国内 Coding 套餐已有默认服务地址，�
 
 ## Qwen 连接、思考与用量
 
+**1.5.108 · Token Plan 接入 GLM-5.4**：中国 Token Plan 通道新增内置 **GLM-5.4**（智谱 Loop Transformer 旗舰，原生视觉，1M 共享上下文 / 128K 输出）。使用现有 Token Plan 密钥即可，无需另配 GLM 账号；思考按官方 GLM 方言发送（不可关闭，low/high/max，默认 max），选择器显示为 **GLM-5.4 (China Token Plan)**。GLM 官方后端目录也同步新增 GLM-5.4。
+
 **Qwen：添加连接**可以选择 API 密钥或无需鉴权模式，适用于本地或明确公开的兼容服务。停用的连接仍能在连接管理中找到并重新启用。
 
 模型定义和覆写支持：

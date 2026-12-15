@@ -3,7 +3,7 @@
   "publisher": "InsightStudio-2026",
   "displayName": "LLM Provider",
   "description": "在 GitHub Copilot Chat 中使用 DeepSeek V4、ChatGPT，以及可选的 Qwen 国内 Token 套餐和 GLM 国内 Coding 套餐模型。",
-  "version": "1.5.107",
+  "version": "1.5.108",
   "icon": "assets/icon.png",
   "author": {
     "name": "Insight Studio",
@@ -888,7 +888,8 @@
               "qwen3.7-plus",
               "qwen3.6-plus",
               "decision-model-preview",
-              "deepseek-v4.1-flash-1017"
+              "deepseek-v4.1-flash-1017",
+              "glm-5.4"
             ],
             "enumItemLabels": [
               "qwen4-max 模型",
@@ -897,7 +898,8 @@
               "qwen3.7-plus 模型",
               "qwen3.6-plus 模型",
               "Decision Model (Preview) 模型",
-              "DeepSeek V4.1 Flash 模型"
+              "DeepSeek V4.1 Flash 模型",
+              "GLM-5.4 模型"
             ]
           },
           "uniqueItems": true,

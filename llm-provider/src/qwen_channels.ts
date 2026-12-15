@@ -11,7 +11,10 @@ export const QWEN_CHANNELS = {
 		// decision-model-preview / deepseek-v4.1-flash-1017: Alibaba's decision
 		// model and the hosted DeepSeek V4.1 Flash snapshot, supplied by the
 		// same prepaid token-plan door (2026-10-21 catalogue addition).
-		models: ["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "decision-model-preview", "deepseek-v4.1-flash-1017"],
+		// glm-5.4: Zhipu flagship (Loop Transformer, native vision, 1M context)
+		// hosted on the same prepaid token-plan door (2026-12-15 user-attested;
+		// official GLM docs pin thinking enabled-only + low/high/max efforts).
+		models: ["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "decision-model-preview", "deepseek-v4.1-flash-1017", "glm-5.4"],
 	},
 	codingChina: {
 		label: "China Coding Plan",

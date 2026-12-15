@@ -66,6 +66,28 @@ export const WALKTHROUGH_ID = 'InsightStudio-2026.llm-provider#glmGettingStarted
 /** Available GLM models exposed through the language model provider. */
 export const MODELS: ModelDefinition[] = [
 	{
+		id: 'glm-5.4',
+		name: 'GLM-5.4',
+		family: 'glm',
+		version: '5.4',
+		// First Loop Transformer flagship; native image/video/file understanding
+		// (official docs 2026-12). Text params match GLM-5.3: 1M shared window,
+		// thinking enabled-only, low/high/max efforts (default max).
+		detail: 'Loop Transformer flagship with native vision',
+		maxInputTokens: 868_928,
+		maxOutputTokens: 131_072,
+		capabilities: {
+			toolCalling: GLM_TOOLS_LIMIT,
+			imageInput: true,
+			thinking: true,
+		},
+		requiresThinkingParam: true,
+		thinkingAlwaysEnabled: true,
+		supportsReasoningEffort: true,
+		defaultVisionMode: 'native',
+		// Official pricing not verified for this adapter yet; hide cost metadata.
+	},
+	{
 		id: 'glm-5.3',
 		name: 'GLM-5.3',
 		family: 'glm',

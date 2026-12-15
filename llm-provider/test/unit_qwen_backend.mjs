@@ -171,8 +171,22 @@ const descriptor = createQwenDescriptor(secrets);
 const defaultChannelModels = await descriptor.listModels();
 assert.deepEqual(
 	defaultChannelModels.map((model) => model.id),
-	["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen/default/decision-model-preview", "qwen/default/deepseek-v4.1-flash-1017"],
+	["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen/default/decision-model-preview", "qwen/default/deepseek-v4.1-flash-1017", "qwen/default/glm-5.4"],
 );
+// glm-5.4 on the token-plan door: GLM budgets, native vision, enabled-only
+// thinking with the low/high/max ladder (default max).
+{
+	const glm54 = defaultChannelModels.find((model) => model.id === "qwen/default/glm-5.4");
+	assert.equal(glm54.displayName, "GLM-5.4 (China Token Plan)");
+	assert.equal(glm54.apiModel, "glm-5.4", "raw wire id preserved");
+	assert.equal(glm54.thinking, true);
+	assert.equal(glm54.imageInput, true, "GLM-5.4 has native vision");
+	assert.equal(glm54.maxInputTokens, 868928);
+	assert.equal(glm54.maxOutputTokens, 131072);
+	assert.deepEqual(glm54.reasoningLevels, ["low", "high", "max"]);
+	assert.equal(glm54.defaultReasoningLevel, "max");
+	assert.equal(descriptor.resolveReasoningEffort({ thinking: true, apiModel: "glm-5.4" }, { modelConfiguration: { reasoningEffort: "xhigh" } }), "max", "unpublished GLM tier falls back to the family default");
+}
 // qwen4-max (2026-12 flagship): 1M pool, vision input, thinking with the
 // published low/high/xhigh grammar — "max" is not a wire tier on this family.
 {
@@ -304,6 +318,27 @@ try {
 	assert.equal(q4wire.body.enable_thinking, true);
 	assert.equal(q4wire.body.thinking_budget, 131072, "xhigh maps to qwen4-max's documented thinking budget");
 	assert.equal(q4wire.body.reasoning_effort, undefined, "qwen dialect never sends reasoning_effort");
+	// GLM-5.4 wire shape: GLM dialect — thinking.type enabled-only, low/high/max.
+	config.set("llmProvider.qwen.models", ["glm-5.4"]);
+	configChanges.fire({ affectsConfiguration: (key) => key === "llmProvider.qwen.models" });
+	for (const [requested, expected] of [["low", "low"], ["high", "high"], ["max", "max"], ["none", "max"]]) {
+		const glmWire = await request(unified, "qwen/default/glm-5.4", { modelConfiguration: { reasoningEffort: requested } });
+		assert.equal(glmWire.body.model, "glm-5.4");
+		assert.deepEqual(glmWire.body.thinking, { type: "enabled" }, "GLM-5.4 rejects thinking.type disabled");
+		assert.equal(glmWire.body.reasoning_effort, expected, `'${requested}' rides the published ladder ('none' is not offered and falls back)`);
+		assert.equal(glmWire.body.enable_thinking, undefined, "qwen dialect fields never leak into GLM wire");
+		assert.equal(glmWire.body.thinking_budget, undefined);
+	}
+	// Explicit 'none' reaching the wire builder (forced auxiliary kinds) clamps
+	// to enabled + low instead of the rejected thinking.type disabled.
+	const glmVariant = await descriptor.findVariant("qwen/default/glm-5.4");
+	const glmNoneBody = descriptor.transformRequestBody({ model: "glm-5.4", messages: [], thinking: { type: "disabled" }, reasoning_effort: "none" }, glmVariant);
+	assert.deepEqual(glmNoneBody.thinking, { type: "enabled" });
+	assert.equal(glmNoneBody.reasoning_effort, "low");
+	// 'none' via the request kind (auxiliary turns) clamps the same way.
+	const glmAux = await request(unified, "qwen/default/glm-5.4", {});
+	assert.deepEqual(glmAux.body.thinking, { type: "enabled" });
+	assert.equal(glmAux.body.reasoning_effort, "max", "GLM-5.4 family default");
 	config.set("llmProvider.qwen.models", ["qwen3.8-max", "qwen3.8-flash"]);
 	configChanges.fire({ affectsConfiguration: (key) => key === "llmProvider.qwen.models" });
 	const dsWire = await request(unified, "deepseek-v4-pro");

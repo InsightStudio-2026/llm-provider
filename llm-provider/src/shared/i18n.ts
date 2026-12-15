@@ -56,6 +56,9 @@ const zh: Translations = {
 	'model.gpt-5.5.positioning': '上一代旗舰，支持图像输入',
 	'model.gpt-5.4-mini.positioning': '更快、更低成本，支持图像输入',
 	'model.qwen.positioning': '通义千问模型，经由 {0} 通道',
+	'model.glm-5.4.detail': 'Loop Transformer 旗舰，原生视觉理解',
+	'model.glm-5.4.positioning':
+		'GLM-5.4，智谱首款 Loop Transformer 架构旗舰模型，智能水平达到 2-3T 级模型；原生支持图像、视频与文件输入，"泛 Coding" 覆盖视觉复刻、游戏开发、3D 建模与机械设计等长程任务。思考不可关闭，强度 low/high/max（默认 max）。',
 	'model.glm-5.3.detail': '旗舰基座模型',
 	'model.glm-5.3.positioning':
 		'GLM-5.3，智谱最新旗舰模型。基于 GLM-5.2 基座，经数十倍规模的长程任务后训练，编程体感较前代提升 50%，在 Terminal Bench 3.0 等公开基准中位列开源模型第一，并具备接近 Mythos 5 的网络安全能力；图片会先由视觉代理处理（Coding Plan 使用 GLM-5.3-Flash，标准 API 使用 GLM-4.6V-Flash）。',
@@ -630,6 +633,9 @@ const en: Translations = {
 	'model.gpt-5.5.positioning': 'Previous-generation flagship with image input',
 	'model.gpt-5.4-mini.positioning': 'Faster and cheaper, with image input',
 	'model.qwen.positioning': 'Qwen model served through the {0} channel',
+	'model.glm-5.4.detail': 'Loop Transformer flagship with native vision',
+	'model.glm-5.4.positioning':
+		"GLM-5.4, Zhipu's first Loop Transformer flagship, reaching 2-3T-class intelligence. Native image, video and file input; general-purpose coding spans visual recreation, game development, 3D modeling and mechanical design over long horizons. Thinking cannot be disabled; efforts low/high/max (default max).",
 	'model.glm-5.3.detail': 'Latest flagship base model',
 	'model.glm-5.3.positioning':
 		"GLM-5.3, Zhipu's latest flagship model. Built on the GLM-5.2 base with an order-of-magnitude larger long-horizon post-training, it delivers ~50% better coding feel over the previous generation, ranks first among open-source models on Terminal Bench 3.0, and approaches Mythos 5 on security tasks. Images are described by the GLM vision proxy first (GLM-5.3-Flash on Coding Plan, GLM-4.6V-Flash on the Standard API).",

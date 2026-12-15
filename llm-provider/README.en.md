@@ -51,6 +51,8 @@ Try `auto` in a new chat with several file reads. The GPT tooltip distinguishes 
 
 ## Qwen connections and request controls
 
+**1.5.108 — GLM-5.4 on the Token Plan.** The China Token Plan channel now ships built-in **GLM-5.4** (Zhipu's Loop Transformer flagship, native vision, 1M shared context / 128K output) behind the existing Token Plan key — no separate GLM account needed. Thinking rides the official GLM dialect (enabled-only, low/high/max, default max); the picker shows **GLM-5.4 (China Token Plan)**. The official GLM backend catalogue gains GLM-5.4 as well.
+
 **Qwen: Add Connection** offers API-key or explicit no-authentication mode. Disabled connections remain available under **Qwen: Manage Connections**. Model definitions and overrides support `thinkingEffort.levels/default`, `enableThinking`, `reasoningProtocol`, `includeUsage`, and `outputParameter`. An explicit `reasoningEffort: auto` leaves thinking parameters to the service.
 
 `llmProvider.qwen.transport` and each connection's `transport` control retry count, capped backoff, response-header timeout and stream idle timeout. Only Qwen requests adapt explicitly rejected stream-options/output-token parameters, at most twice. Discovery notifications are controlled by `notifyOnDiscovery`.
