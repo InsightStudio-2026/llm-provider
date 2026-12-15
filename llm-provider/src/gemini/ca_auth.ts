@@ -120,6 +120,14 @@ export class GeminiSubscriptionAuth {
 		return (await this.read()) !== undefined;
 	}
 
+	onSessionChanged(listener: () => void): vscode.Disposable {
+		return this.secrets.onDidChange((event) => {
+			if (event.key === SECRET_KEY) {
+				listener();
+			}
+		});
+	}
+
 	/** Prefix of the OAuth client the current session was issued for. */
 	async sessionClientPrefix(): Promise<string | undefined> {
 		const tokens = await this.read();

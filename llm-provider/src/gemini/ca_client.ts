@@ -43,6 +43,7 @@
  */
 
 import type { CancellationToken } from 'vscode';
+import { onlyMediaOutput } from './media_models';
 import { createHash, randomUUID } from 'node:crypto';
 import * as http from 'node:http';
 import * as https from 'node:https';
@@ -373,6 +374,8 @@ export interface CaDiscoveredModel {
 	readonly displayName?: string;
 	readonly description?: string;
 	readonly supportsImages?: boolean;
+	readonly supportsToolCalling?: boolean;
+	readonly mediaOnly?: boolean;
 	readonly supportsThinking?: boolean;
 	readonly supportsAdaptiveThinking?: boolean;
 	/** Thinking budget in tokens (-1 = dynamic on 3.8/3.5/3 flash). */
@@ -996,8 +999,13 @@ function extractDiscoveredModels(body: unknown): CaDiscoveredModel[] {
 		const num = (key: string): number | undefined => (typeof d[key] === 'number' && d[key] > 0 ? (d[key] as number) : undefined);
 		const signedNum = (key: string): number | undefined => (typeof d[key] === 'number' && Number.isFinite(d[key] as number) ? (d[key] as number) : undefined);
 		const bool = (key: string): boolean | undefined => (typeof d[key] === 'boolean' ? (d[key] as boolean) : undefined);
+		const tools = bool('supportsToolCalling') ?? bool('supportsFunctionCalling');
+		const outputs = d['outputModalities'] ?? d['supportedOutputModalities'];
+		const mediaOnly = onlyMediaOutput(outputs);
 		return {
 			id: clean,
+			...(mediaOnly ? { mediaOnly } : {}),
+			...(tools !== undefined ? { supportsToolCalling: tools } : {}),
 			...(str('displayName') ? { displayName: str('displayName') } : {}),
 			...(str('description') ? { description: str('description') } : {}),
 			...(bool('supportsImages') !== undefined ? { supportsImages: bool('supportsImages') } : {}),

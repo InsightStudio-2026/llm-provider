@@ -527,6 +527,7 @@ const zh: Translations = {
 	'gemini.error.auth': 'Gemini 鉴权失败：{0}',
 	'gemini.error.updateKey': '更新 API Key',
 	'gemini.error.noContents': 'Gemini 请求不包含任何内容。',
+	'gemini.error.mediaOnly': '此模型用于生成媒体，当前聊天通道无法返回生成的媒体。请改选聊天模型。',
 	'gemini.error.blocked': 'Gemini 停止了响应（{0}）。请改写请求或开启新会话。',
 	'gemini.ca.blocked': '{0} 响应被服务端内容安全策略拦截（finishReason={1}）。若上下文涉及渗透测试、逆向或攻防武备库，建议切换至 Gemini 4 Carbon / Argon 继续，或在设置中将 llmProvider.gemini.safetyMode 设为 blockNone。',
 	'gemini.error.emptyResponse': '模型未返回任何可见输出；若思考档位较高，输出预算可能被思考耗尽，请调低思考档位或重试。',
@@ -1155,6 +1156,7 @@ const en: Translations = {
 	'gemini.error.auth': 'Gemini authentication failed: {0}',
 	'gemini.error.updateKey': 'Update API Key',
 	'gemini.error.noContents': 'The Gemini request would carry no contents.',
+	'gemini.error.mediaOnly': 'This model generates media that this chat channel cannot return. Select a chat model instead.',
 	'gemini.error.blocked': 'Gemini stopped the response ({0}). Rephrase the request or start a new chat.',
 	'gemini.ca.blocked': '{0} response was blocked by the server safety policy (finishReason={1}). For security/reverse-engineering/dual-use context, switch to Gemini 4 Carbon / Argon or set llmProvider.gemini.safetyMode to blockNone.',
 	'gemini.error.emptyResponse':

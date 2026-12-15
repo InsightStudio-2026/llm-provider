@@ -66,6 +66,10 @@ Qwen 国内 Token 套餐和 GLM 国内 Coding 套餐已有默认服务地址，�
 
 ## Gemini 模型与思考档位
 
+**1.5.107 · 多窗口目录与媒体模型**：同一 VS Code 配置、同一订阅身份的窗口在首次枚举时恢复本地目录，每 5 秒检查一次更新，快照有效期 1 小时。只保存模型元数据和配额桶的模型 ID，不保存登录令牌、提示词或剩余额度。无快照时使用内置目录；后台联网仍默认关闭，可点击底部额度菜单的 **Gemini** 刷新。升级时请在活动任务结束后重载所有窗口。
+
+订阅与 API 通道均将已识别的专用媒体生成模型（例如 Nano Banana、Imagen、Veo）排除在聊天列表之外。能看图不代表能返回图片。普通视觉模型仍可接收图片；这不禁用宿主单独提供的生图工具。第三方模型直接返回媒体的上游限制见 [microsoft/vscode#353552](https://github.com/microsoft/vscode/issues/353552)。
+
 Gemini 后端直接对接官方 GenerateContent 流式 REST 端点，不经任何 OpenAI 兼容层。内置目录覆盖当前世代模型（`gemini-4-argon`、`gemini-3-pro-preview`、`gemini-3-flash-preview`、`gemini-2.5-pro`、`gemini-2.5-flash`）；`llmProvider.gemini.customModels` 可追加自定义条目，声明输入／输出预算、思考档位与图片能力。
 
 思考档位按三级解析：模型选择器配置 → 请求级参数 → 全局 `llmProvider.gemini.thinkingLevel`（`auto`／`low`／`medium`／`high`／`xhigh`）。`auto` 不发送思考参数，由模型使用默认值；其余映射为官方 `thinkingLevel`（LOW／MEDIUM／HIGH／XHIGH），仅对当前模型支持的档位生效（`xhigh` 为第四档，`Gemini 4 Hydrogen` 支持）。思考过程以 ThinkingPart 呈现，宿主不支持该部件时回退一次性 `💭 Thinking...` 提示。

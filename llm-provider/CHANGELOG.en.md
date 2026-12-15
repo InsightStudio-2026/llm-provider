@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [1.5.107] - 2026-12-15
+
+- Fix split LLM Provider tabs in multi-window Copilot Harness by sharing a local Gemini subscription catalogue per login scope. Read on first enumeration and every five seconds, expire after one hour, reset on identity change, and reject stale writes. No shared tokens or remaining balances.
+- Filter recognized dedicated media generators from Gemini subscription and AI Studio chat catalogues and stop stale selections locally. Keep vision input distinct from media output and avoid claiming unverified capabilities. This does not add image generation; see [microsoft/vscode#353552](https://github.com/microsoft/vscode/issues/353552).
+
 ## [1.5.106] - 2026-12-14
 
 - Move GPT subscription system instructions from top-level `instructions` into the leading `developer` message in `input` to match Codex (eliminating the full-system-prompt cache gap observed in controlled A/B tests), send `x-codex-routing-hint`, and keep WebSocket prewarm single-copy.

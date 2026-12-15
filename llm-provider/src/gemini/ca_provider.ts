@@ -19,6 +19,8 @@ import { classifyRequestKind, isReportableContextRequest, shouldForceThinkingNon
 import { t } from '../shared/i18n';
 import { safeStringify } from '../shared/json';
 import { GeminiSubscriptionAuth, SubscriptionAuthError } from './ca_auth';
+import { CaCatalogStore, CATALOG_TTL_MS, catalogKey } from './ca_catalog_store';
+import { assertChatModel, isMediaGenerationModel } from './media_models';
 import { BAIC_ENDPOINT, CaApiError, CodeAssistClient, isTosViolationError, type CaDiscoveredModel, type CaQuotaBucket, type CaQuotaSummary, type CaStreamCallbacks, type CaTierInfo, type CaToolCall } from './ca_client';
 import { buildQuotaBarSvgDataUri, createSourceStatusItem, formatResetCountdown } from '../model_status_bar';
 import { mergeUsageReports, normalizeUsageReport, sumUsageReports } from './client';
@@ -28,6 +30,7 @@ import {
 	buildQuotaModelIndex,
 	findCaModel,
 	inferCaThinkingSpec,
+	mediaModelBases,
 	intersectWithQuota,
 	normalizeCaModelId,
 	resolveWireCandidates,
@@ -39,7 +42,7 @@ import {
 } from './ca_catalog';
 import { convertMessages, describeContentsForLog, estimateFromContents, flattenToolTurns, textValueOf } from './convert';
 import { TailGuard } from './output_hygiene';
-import { resolveThinkingLevel, toWireThinkingLevel } from './models';
+import { defaultConcreteThinkingLevel, resolveThinkingLevel, toWireThinkingLevel } from './models';
 import { toGeminiFunctionDeclaration, sanitizeForAnthropicDoor, type ToolJsonSchema } from './schema';
 import { CONFIG_SECTION, SKIP_THOUGHT_SIGNATURE_VALIDATOR } from './consts';
 import { ThoughtSignatureCache } from './signature_cache';
@@ -59,7 +62,7 @@ import {
 const THINKING_FALLBACK_HINT = '💭 Thinking...\n\n';
 const LOGIN_COMMAND = 'llmProvider.gemini.subscription.login';
 const QUOTA_REFRESH_MS = 5 * 60_000;
-const DISCOVERY_REFRESH_MS = 60 * 60_000;
+const CATALOG_SYNC_MS = 5_000;
 const GEMINI_SINGLE_HOP_MAX_OUTPUT_TOKENS = 65_536;
 const GEMINI_TO_ANTHROPIC_TOKEN_RATIO = 1.53;
 const HOST_RETRY_COOLDOWN_MS = 4_000;
@@ -97,6 +100,13 @@ const AUXILIARY_KINDS: ReadonlySet<RequestKind> = new Set<RequestKind>([
 
 export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChatInformation> {
 	private readonly auth: GeminiSubscriptionAuth;
+	private readonly store?: CaCatalogStore;
+	private readonly sessionListener?: vscode.Disposable;
+	private syncTimer?: ReturnType<typeof setInterval>;
+	private scope?: string;
+	private catalogStarted = 0;
+	private bucketIds: string[] = [];
+	private mediaBases = new Set<string>();
 	private readonly signatures: ThoughtSignatureCache;
 	private readonly changeEmitter = new vscode.EventEmitter<void>();
 	readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
@@ -115,7 +125,6 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 	private modelIndex: CaModelIndex | undefined;
 	private primaryModelIndex: CaModelIndex | undefined;
 	private altModelIndex: CaModelIndex | undefined;
-	private fullSweepDone = false;
 	private primaryDiscoveredAt = 0;
 	private quotaTranscript: readonly string[] = [];
 	private lastWireShape: string | undefined;
@@ -144,7 +153,6 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 	/** Exact wire ids carried by each identity's discovery/buckets (1.5.46). */
 	private primaryWireIds = new Set<string>();
 	private altWireIds = new Set<string>();
-	private altDiscoveryDone = false;
 	private altDiscoveredAt = 0;
 	private altDiscoveryLine: string | undefined;
 	private lastLoggedDiscoverySignature: string | undefined;
@@ -186,6 +194,17 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		private readonly log: (message: string, data?: unknown) => void,
 	) {
 		this.auth = new GeminiSubscriptionAuth(context.secrets);
+		if (context.globalStorageUri?.fsPath) {
+			this.store = new CaCatalogStore(context.globalStorageUri.fsPath);
+			this.sessionListener = this.auth.onSessionChanged(() => {
+				void this.syncSession(false).then(() => {
+					if (!this.disposed) {
+						this.renderQuotaStatus(!!this.scope);
+						this.changeEmitter.fire();
+					}
+				}).catch(() => {});
+			});
+		}
 		this.signatures = new ThoughtSignatureCache(
 			context.globalState,
 			'llmProvider.gemini.ca.thoughtSignatures.v1',
@@ -244,13 +263,67 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		if (this.disposed || this.quotaUpdatedAt !== undefined) {
 			return;
 		}
-		const signedIn = await this.auth.hasSession();
+		const signedIn = !!(await this.syncSession(false));
 		if (!this.disposed && this.quotaUpdatedAt === undefined) {
 			this.renderQuotaStatus(signedIn);
 		}
 	}
 
+	private async syncSession(notify = true): Promise<string | undefined> {
+		const session = await this.auth.read();
+		if (this.disposed) {
+			return undefined;
+		}
+		const scope = session && catalogKey(session);
+		if (this.scope !== scope) {
+			if (this.scope) {
+				this.resetSessionState();
+			}
+			this.scope = scope;
+		}
+		if (scope && this.store && !this.syncTimer) {
+			// Local reads only. Never turn an idle window into another network poller.
+			this.syncTimer = setInterval(() => {
+				if (this.syncCatalog()) {
+					this.changeEmitter.fire();
+				}
+			}, CATALOG_SYNC_MS);
+			this.syncTimer.unref();
+		}
+		if (this.syncCatalog() && notify) {
+			this.changeEmitter.fire();
+		}
+		return scope;
+	}
+
+	private syncCatalog(): boolean {
+		if (!this.scope || this.disposed) {
+			return false;
+		}
+		const snapshot = this.store?.read(this.scope, this.catalogStarted);
+		if (!snapshot && (!this.catalogStarted || Date.now() - this.catalogStarted < CATALOG_TTL_MS)) {
+			return false;
+		}
+		this.catalogStarted = snapshot?.started ?? 0;
+		this.discovered = snapshot?.primary.length ? snapshot.primary : undefined;
+		this.altDiscovered = snapshot?.alt.length ? snapshot.alt : undefined;
+		this.primaryDiscoveredAt = this.altDiscoveredAt = this.catalogStarted;
+		this.bucketIds = [...(snapshot?.bucketIds ?? [])];
+		this.rebuildIndexes();
+		return true;
+	}
+
 	private resetSessionState(): void {
+		this.tier = this.tierBaic = undefined;
+		this.buckets = undefined;
+		this.quotaSummary = undefined;
+		this.quotaUpdatedAt = undefined;
+		this.catalogStarted = 0;
+		this.bucketIds = [];
+		this.mediaBases.clear();
+		this.discoveryTranscript = this.quotaTranscript = [];
+		clearInterval(this.syncTimer);
+		this.syncTimer = undefined;
 		this.deadModels.clear();
 		this.unavailableAuxModels.clear();
 		this.exhaustedWireModels.clear();
@@ -268,10 +341,8 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		this.tosHalted = false;
 		this.tosAppealUrl = undefined;
 		this.discovered = undefined;
-		this.fullSweepDone = false;
 		this.primaryDiscoveredAt = 0;
 		this.altDiscovered = undefined;
-		this.altDiscoveryDone = false;
 		this.altDiscoveredAt = 0;
 		this.altDiscoveryLine = undefined;
 		this.lastLoggedDiscoverySignature = undefined;
@@ -294,11 +365,7 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 
 	async logout(): Promise<void> {
 		await this.auth.logout();
-		this.tier = undefined;
-		this.tierBaic = undefined;
-		this.buckets = undefined;
-		this.quotaSummary = undefined;
-		this.quotaUpdatedAt = undefined;
+		this.scope = undefined;
 		this.resetSessionState();
 		this.renderQuotaStatus(false);
 		this.changeEmitter.fire();
@@ -555,146 +622,174 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		if (forceDiscovery) {
 			this.tosHalted = false;
 		}
-		if (!(await this.auth.hasSession())) {
+		const scope = await this.syncSession();
+		const accessToken = scope && await this.auth.getAccessToken();
+		if (this.disposed || scope !== this.scope) {
+			return;
+		}
+		if (!scope || !accessToken) {
 			this.renderQuotaStatus(false);
 			return;
 		}
-		const accessToken = await this.auth.getAccessToken();
-		if (!accessToken) {
-			this.renderQuotaStatus(false);
-			return;
-		}
-		const client = this.newClient(accessToken);
+		// Stage results until the login and freshness checks pass. A late reply from
+		// a previous account must not change either the picker or the shared snapshot.
 		const now = Date.now();
-		// Low-footprint metadata refresh: loadCodeAssist runs once per session
-		// (or on manual refresh) leading with BAIC_ENDPOINT (matching Antigravity's
-		// own boot flow) and only falling back to cloudcode-pa when project/tier
-		// is missing; routine 5m ticks poll retrieveUserQuotaSummary alone once
-		// summary groups are live, cutting background RPC volume by ~90%.
-		if (forceDiscovery || !this.tierBaic) {
+		const client = this.newClient(accessToken);
+		let tier = this.tier;
+		let tierBaic = this.tierBaic;
+		let primary = this.discovered;
+		let alt = this.altDiscovered;
+		let buckets = this.buckets;
+		let summary = this.quotaSummary;
+		let bucketIds = this.bucketIds;
+		let sweep = false;
+		const initialSnapshot = this.catalogStarted;
+		const stale = () => this.disposed || this.scope !== scope ||
+			(this.catalogStarted !== initialSnapshot && (!sweep || this.catalogStarted >= now));
+		if (forceDiscovery || !tierBaic) {
 			try {
-				this.tierBaic = await client.loadCodeAssist(BAIC_ENDPOINT);
+				tierBaic = await client.loadCodeAssist(BAIC_ENDPOINT);
 			} catch (error) {
 				this.log('gemini.ca.baic_tier_failed', { error: error instanceof Error ? error.message : String(error) });
-				if (this.haltOnTosViolation(error, 'loadCodeAssist.baic')) {
+				if (stale() || this.haltOnTosViolation(error, 'loadCodeAssist.baic')) {
 					return;
 				}
 			}
 		}
-		if (forceDiscovery || (!this.tier && !this.tierBaic?.project)) {
+		if (forceDiscovery || (!tier && !tierBaic?.project)) {
 			try {
-				this.tier = await client.loadCodeAssist();
+				tier = await client.loadCodeAssist();
 			} catch (error) {
 				this.log('gemini.ca.tier_load_failed', { error: error instanceof Error ? error.message : String(error) });
-				if (this.haltOnTosViolation(error, 'loadCodeAssist.ca')) {
+				if (stale() || this.haltOnTosViolation(error, 'loadCodeAssist.ca')) {
 					return;
 				}
 			}
 		}
-		this.tier ??= this.tierBaic;
-		const project = this.tierBaic?.project ?? this.tier?.project;
+		tier ??= tierBaic;
+		const project = tierBaic?.project ?? tier?.project;
 		const discoveryClient = project ? this.newClient(accessToken, project) : client;
-		if (forceDiscovery || !this.fullSweepDone || now - this.primaryDiscoveredAt >= DISCOVERY_REFRESH_MS) {
+		if (forceDiscovery || !primary || now - this.primaryDiscoveredAt >= CATALOG_TTL_MS) {
 			const discovery = await discoveryClient.discoverModels();
-			this.discoveryTranscript = discovery.steps;
-			if (this.haltOnTosViolation(discovery.tosViolation, 'discoverModels')) {
+			if (stale() || this.haltOnTosViolation(discovery.tosViolation, 'discoverModels')) {
 				return;
 			}
-			if (discovery.models.length > 0) {
-				this.fullSweepDone = true;
-				this.discovered = discovery.models;
-				this.primaryDiscoveredAt = Date.now();
+			this.discoveryTranscript = discovery.steps;
+			if (discovery.models.length) {
+				primary = discovery.models;
+				sweep = true;
 			}
 		}
-		if (forceDiscovery || !this.quotaUpdatedAt || !(this.quotaSummary?.groups.length)) {
+		if (forceDiscovery || !this.quotaUpdatedAt || !summary?.groups.length || (!bucketIds.length && !primary && !alt)) {
 			const quota = await discoveryClient.fetchQuota();
-			this.quotaTranscript = quota.steps;
-			if (this.haltOnTosViolation(quota.tosViolation, 'fetchQuota')) {
+			if (stale() || this.haltOnTosViolation(quota.tosViolation, 'fetchQuota')) {
 				return;
 			}
-			this.buckets = quota.buckets.length > 0 ? quota.buckets : undefined;
+			this.quotaTranscript = quota.steps;
+			buckets = quota.buckets.length ? quota.buckets : undefined;
+			if (buckets || sweep) {
+				bucketIds = (buckets ?? []).flatMap((b) => b.modelId ? [b.modelId] : []);
+				sweep ||= !primary && !alt && bucketIds.length > 0;
+			}
 		}
 		try {
-			const summaryClient = this.newClient(accessToken, project);
-			const summary = await summaryClient.fetchQuotaSummary();
-			if (summary.groups.length > 0) {
-				this.quotaSummary = summary;
+			const result = await this.newClient(accessToken, project).fetchQuotaSummary();
+			if (result.groups.length) {
+				summary = result;
 			}
 		} catch (error) {
 			this.log('gemini.ca.quota_summary_failed', { error: error instanceof Error ? error.message : String(error) });
-			if (this.haltOnTosViolation(error, 'fetchQuotaSummary')) {
+			if (stale() || this.haltOnTosViolation(error, 'fetchQuotaSummary')) {
 				return;
 			}
 		}
-		this.quotaUpdatedAt = Date.now();
-		this.renderQuotaStatus(true);
-		this.primaryWireIds = new Set(
-			[
-				...(this.discovered ?? []).map((model) => normalizeCaModelId(model.id)),
-				...(this.buckets ?? []).map((bucket) => normalizeCaModelId(bucket.modelId ?? '')),
-			].filter(Boolean),
-		);
-		this.primaryBases = new Set(
-			[...this.primaryWireIds].map((id) => splitTierSuffix(id).base).filter(Boolean),
-		);
-		// Alternate-identity discovery (1.5.33/1.5.68): only probe the
-		// standalone identity when `primary` lacks an alt-only base (such as
-		// `gemini-4-argon`) or on explicit manual refresh, avoiding duplicate
-		// `fetchAvailableModels` calls under a second User-Agent when primary
-		// already supplies the full catalogue.
-		const needsAltSweep = [...ALT_ONLY_BASES].some((base) => !this.primaryBases.has(base));
-		if (
-			(forceDiscovery || needsAltSweep) &&
-			(forceDiscovery || !this.altDiscoveryDone || now - this.altDiscoveredAt >= DISCOVERY_REFRESH_MS)
-		) {
+		const primaryBases = new Set([...(primary ?? []).map((m) => m.id), ...bucketIds]
+			.map((id) => splitTierSuffix(normalizeCaModelId(id)).base));
+		const needsAltSweep = [...ALT_ONLY_BASES].some((base) => !primaryBases.has(base));
+		if (sweep && !needsAltSweep && !forceDiscovery) {
+			alt = undefined;
+		}
+		if (forceDiscovery || (needsAltSweep && (sweep || !alt || now - this.altDiscoveredAt >= CATALOG_TTL_MS))) {
 			try {
-				const alt = await this.altClient(accessToken, project).discoverModels();
-				if (alt.models.length > 0) {
-					this.altDiscoveryDone = true;
-					this.altDiscovered = alt.models;
-					this.altDiscoveredAt = Date.now();
+				const result = await this.altClient(accessToken, project).discoverModels();
+				if (stale() || this.haltOnTosViolation(result.tosViolation, 'discoverModels.alt')) {
+					return;
 				}
-				if (alt.models.length > 0 || !this.altDiscovered) {
-					this.altWireIds = new Set(alt.models.map((model) => normalizeCaModelId(model.id)).filter(Boolean));
-					this.altBases = new Set([...this.altWireIds].map((id) => splitTierSuffix(id).base).filter(Boolean));
-					const altOnly = [...this.altBases].filter((base) => !this.primaryBases.has(base));
-					this.altDiscoveryLine = `${alt.via ?? '(none)'} (${alt.models.length}) alt-only=[${altOnly.join(', ')}]`;
+				if (result.models.length) {
+					alt = result.models;
+					sweep ||= !primary;
+				} else if (sweep) {
+					// Do not prolong an expired alternate catalogue with a primary timestamp.
+					alt = undefined;
 				}
+				const altOnly = [...new Set((alt ?? []).map((m) => splitTierSuffix(normalizeCaModelId(m.id)).base))]
+					.filter((base) => !primaryBases.has(base));
+				this.altDiscoveryLine = `${result.via ?? '(none)'} (${result.models.length}) alt-only=[${altOnly.join(', ')}]`;
 			} catch (error) {
+				if (sweep) {
+					alt = undefined;
+				}
 				this.altDiscoveryLine = error instanceof Error ? error.message : String(error);
 			}
 		} else if (!needsAltSweep && !this.altDiscoveryLine) {
 			this.altDiscoveryLine = 'skipped (primary supplies all bases)';
 		}
-		const primaryIds = (this.discovered ?? []).map((model) => model.id);
-		const altIds = (this.altDiscovered ?? []).map((model) => model.id);
+		if ((await this.syncSession()) !== scope || stale()) {
+			return;
+		}
+		this.tier = tier;
+		this.tierBaic = tierBaic;
+		this.buckets = buckets;
+		this.quotaSummary = summary;
+		this.quotaUpdatedAt = Date.now();
+		this.renderQuotaStatus(true);
+		this.bucketIds = bucketIds;
+		if (primary !== this.discovered) {
+			this.discovered = primary;
+			this.primaryDiscoveredAt = primary ? now : 0;
+		}
+		if (alt !== this.altDiscovered) {
+			this.altDiscovered = alt;
+			this.altDiscoveredAt = alt ? now : 0;
+		}
+		this.rebuildIndexes();
+		if (sweep) {
+			this.catalogStarted = now;
+			const published = this.store?.publish(scope, { started: now, primary: primary ?? [], alt: alt ?? [], bucketIds });
+			if (published === false) {
+				// A concurrent writer won, possibly within the same millisecond.
+				this.catalogStarted = now - 1;
+				this.syncCatalog();
+			}
+		}
+		const primaryIds = (primary ?? []).map((model) => model.id);
+		const altIds = (alt ?? []).map((model) => model.id);
 		const sig = `${primaryIds.slice().sort().join(',')}|${altIds.slice().sort().join(',')}`;
 		if (sig !== '|' && sig !== this.lastLoggedDiscoverySignature) {
 			this.lastLoggedDiscoverySignature = sig;
-			this.log('gemini.ca.discovery_ids', {
-				primary: primaryIds,
-				alt: altIds,
-			});
+			this.log('gemini.ca.discovery_ids', { primary: primaryIds, alt: altIds });
 		}
-		// Build separate wire-model indexes per identity so alt-only variants
-		// (e.g. gemini-3.8-flash-low/-medium/-high on standalone) never hijack
-		// a base that primary already serves (gemini-3.8-flash-tiered).
-		const primaryRows: { modelId?: string }[] = [
-			...(this.buckets ?? []),
-			...(this.discovered ?? []).map((model) => ({ modelId: model.id })),
-		];
-		const altRows: { modelId?: string }[] = (this.altDiscovered ?? []).map((model) => ({ modelId: model.id }));
-		const indexRows: { modelId?: string }[] = [...primaryRows, ...altRows];
-		this.primaryModelIndex = primaryRows.length > 0 ? buildQuotaModelIndex(primaryRows) : undefined;
-		this.altModelIndex = altRows.length > 0 ? buildQuotaModelIndex(altRows) : undefined;
-		this.modelIndex = indexRows.length > 0 ? buildQuotaModelIndex(indexRows) : undefined;
-		// Only a TRULY empty catalogue (no discovery ids AND no buckets →
-		// seeds fail-open) deserves a warning line; ok-but-empty discovery
-		// with flowing buckets is the normal live state (1.5.28: ok(0)+23).
-		if (!this.discovered && !this.buckets) {
+		if (!primary && !alt && !bucketIds.length) {
 			this.log('gemini.ca.catalog_sources_empty', { discovery: this.discoveryTranscript, quota: this.quotaTranscript });
 		}
 		this.changeEmitter.fire();
+	}
+
+	private rebuildIndexes(): void {
+		const primary = this.discovered ?? [];
+		const alt = this.altDiscovered ?? [];
+		this.mediaBases = mediaModelBases([...primary, ...alt]);
+		const collect = (ids: string[]) => new Set(ids.map(normalizeCaModelId).filter((id) =>
+			id && !this.mediaBases.has(splitTierSuffix(id).base) && !isMediaGenerationModel(id)));
+		this.primaryWireIds = collect([...primary.map((m) => m.id), ...this.bucketIds]);
+		this.altWireIds = collect(alt.map((m) => m.id));
+		const bases = (ids: Set<string>) => new Set([...ids].map((id) => splitTierSuffix(id).base));
+		this.primaryBases = bases(this.primaryWireIds);
+		this.altBases = bases(this.altWireIds);
+		const index = (ids: string[]) => ids.length ? buildQuotaModelIndex(ids.map((modelId) => ({ modelId }))) : undefined;
+		this.primaryModelIndex = index([...this.primaryWireIds]);
+		this.altModelIndex = index([...this.altWireIds]);
+		this.modelIndex = index([...this.primaryWireIds, ...this.altWireIds]);
 	}
 
 	/** Inline project resolution for the request path (see
@@ -863,9 +958,9 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 			),
 		];
 		if (mergedDiscovery.length > 0) {
-			return applyDiscovery(mergedDiscovery, this.log);
+			return applyDiscovery(mergedDiscovery, this.log).filter((model) => !this.mediaBases.has(model.id));
 		}
-		return intersectWithQuota(this.buckets, this.log);
+		return intersectWithQuota(this.bucketIds.map((modelId) => ({ modelId })), this.log);
 	}
 
 	// ---- Picker ----
@@ -877,7 +972,7 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		if (this.disposed) {
 			return [];
 		}
-		const hasSession = await this.hasSession();
+		const hasSession = !!(await this.syncSession(false));
 		if (this.quotaUpdatedAt === undefined && !this.tosHalted) {
 			this.renderQuotaStatus(hasSession);
 		}
@@ -900,6 +995,10 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		return vscode.workspace.getConfiguration(CONFIG_SECTION).get<boolean>('subscription.experimentalGeneration', true);
 	}
 
+	assertChatModel(model: { id: string; name?: string }): void {
+		assertChatModel(model, this.mediaBases.has(splitTierSuffix(normalizeCaModelId(model.id)).base));
+	}
+
 	// ---- Requests ----
 
 	async provideLanguageModelChatResponse(
@@ -915,6 +1014,8 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		if (!this.generationEnabled()) {
 			throw new Error(t('gemini.ca.generationDisabled'));
 		}
+		await this.syncSession();
+		this.assertChatModel(model);
 		const accessToken = await this.auth.getAccessToken();
 		if (!accessToken) {
 			throw new Error(t('gemini.ca.notSignedIn'));
@@ -944,7 +1045,7 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 				const aux =
 					this.catalogue().find((candidate) => normalizeCaModelId(candidate.id) === normAux) ??
 					findCaModel(auxId);
-				if (aux) {
+				if (aux && !this.mediaBases.has(aux.id)) {
 					const auxBase = normalizeCaModelId(aux.id);
 					if (auxBase !== normalizeCaModelId(definition0.id) && !this.unavailableAuxModels.has(auxBase)) {
 						const auxIndex = (this.suppliedViaAlt(auxBase) ? this.altModelIndex : this.primaryModelIndex) ?? this.modelIndex;
@@ -2237,7 +2338,7 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		kind: RequestKind,
 		useAlt = false,
 	): BuiltCaRequest {
-		const tools: GeminiTool[] | undefined = buildTools(options, definition.family !== 'gemini');
+		const tools = definition.toolCalling ? buildTools(options, definition.family !== 'gemini') : undefined;
 		// Both Gemini and Anthropic models on the subscription grid support
 		// tier-suffixed wire variants (-low / -medium / -high) plus
 		// generationConfig.thinkingConfig (2026-10-16 live capture: argon &
@@ -2251,7 +2352,7 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 		let level: 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' = 'auto';
 		if (definition.thinking) {
 			level = forceLow
-				? 'low'
+				? supportedLevels[0]
 				: resolveThinkingLevel(
 						{
 							id: definition.id,
@@ -2499,6 +2600,9 @@ export class GeminiCaProvider implements vscode.LanguageModelChatProvider<CaChat
 	dispose(): void {
 		this.disposed = true;
 		this.stopQuotaPolling();
+		clearInterval(this.syncTimer);
+		this.sessionListener?.dispose();
+		this.store?.dispose();
 	}
 }
 
@@ -2550,16 +2654,9 @@ function buildThinkingConfigForWire(
 					: tierToken === 'low' || tierToken === 'extra-low'
 						? 'low'
 						: undefined;
-	const normDefId = normalizeCaModelId(definition.id);
-	const effectiveLevel: Exclude<typeof level, 'auto'> =
-		suffixLevel ??
-		(level !== 'auto'
-			? level
-			: normDefId === 'gemini-4-hydrogen' || normDefId === 'gemini-4-neon'
-				? 'high'
-				: definition.id.endsWith('-lite') || definition.id.startsWith('gemini-2.5-flash')
-					? 'low'
-					: 'medium');
+	const levels = definition.thinkingLevels;
+	const fallback = levels?.length ? defaultConcreteThinkingLevel(definition.id, levels, definition.defaultThinkingLevel) : 'medium';
+	const effectiveLevel = suffixLevel ?? (level !== 'auto' ? level : fallback);
 	if (definition.thinkingMode === 'budget') {
 		const budget =
 			definition.thinkingBudgets?.[effectiveLevel] ??
@@ -2731,8 +2828,8 @@ function fallbackDefinition(id: string): CaModelDefinition {
 		name: id,
 		family: base.startsWith('claude') ? 'anthropic' : 'gemini',
 		...thinkingSpec,
-		imageInput: true,
-		toolCalling: true,
+		imageInput: false,
+		toolCalling: false,
 		maxInputTokens: 1_048_576,
 		maxOutputTokens: base.startsWith('claude')
 			? 128_000

@@ -24,6 +24,7 @@
  */
 
 import * as vscode from 'vscode';
+import { isMediaGenerationModel } from './media_models';
 import { t } from '../shared/i18n';
 import { buildModelTooltip, type ModelBillingFacts } from '../model_description';
 import type { CaDiscoveredModel, CaQuotaBucket } from './ca_client';
@@ -401,7 +402,7 @@ export function buildQuotaModelIndex(buckets: readonly { modelId?: string }[]): 
 	const map = new Map<string, { base: string; bare: string | undefined; variants: Map<string, string> }>();
 	for (const bucket of buckets) {
 		const id = normalizeCaModelId(bucket.modelId ?? '');
-		if (!id) {
+		if (!id || isMediaGenerationModel(id)) {
 			continue;
 		}
 		const { base, suffix } = splitTierSuffix(id);
@@ -545,7 +546,7 @@ export function inferCaThinkingSpec(
 ): Pick<CaModelDefinition, 'thinking' | 'thinkingLevels' | 'defaultThinkingLevel' | 'thinkingMode' | 'thinkingBudgets'> {
 	const seed = SEEDS.find((s) => normalizeCaModelId(s.id) === base);
 	const explicitSupports = variants?.find((v) => v.supportsThinking !== undefined)?.supportsThinking;
-	if (explicitSupports === false || base.includes('image') || base === 'claude-haiku-4-5') {
+	if (explicitSupports === false || isMediaGenerationModel(base) || base === 'claude-haiku-4-5') {
 		return { thinking: false, thinkingLevels: [] };
 	}
 	const hasXhighVariant = Boolean(
@@ -569,15 +570,6 @@ export function inferCaThinkingSpec(
 			...(seed.thinkingBudgets ? { thinkingBudgets: seed.thinkingBudgets } : {}),
 		};
 	}
-	if (base.startsWith('gpt-')) {
-		return {
-			thinking: true,
-			thinkingLevels: ['medium'],
-			defaultThinkingLevel: 'medium',
-			thinkingMode: 'budget',
-			thinkingBudgets: { medium: 8192 },
-		};
-	}
 	if (base === 'gemini-2.5-pro') {
 		return {
 			thinking: true,
@@ -594,7 +586,15 @@ export function inferCaThinkingSpec(
 		base.startsWith('claude') ||
 		base.endsWith('-lite') ||
 		base.startsWith('gemini-2.5-flash');
-	const inferredLevels = withDiscoveredXhigh(['low', 'medium', 'high']);
+	// For new families, supportsThinking alone does not establish selectable tiers.
+	const tiers = ['low', 'medium', 'high', 'xhigh'] as const;
+	const inferredLevels = tiers.filter((level, index) => variants?.some((v) => {
+		const suffix = splitTierSuffix(normalizeCaModelId(v.id)).suffix?.replace(/^tiered-/, '');
+		return suffix === level || v.thinkingLevel === index + 1;
+	}));
+	if (!inferredLevels.length) {
+		return { thinking: false, thinkingLevels: [] };
+	}
 	const defaultTier = defaultConcreteThinkingLevel(base, inferredLevels);
 	if (usesLevelEnum) {
 		return {
@@ -698,6 +698,12 @@ function baseDisplayName(displayName: string | undefined): string | undefined {
 	return stripped.length > 0 ? stripped : undefined;
 }
 
+/** Block the whole folded base, including metadata-less tier aliases. */
+export function mediaModelBases(rows: readonly CaDiscoveredModel[]): Set<string> {
+	return new Set(rows.filter((m) => m.mediaOnly || isMediaGenerationModel(m.id, m.displayName))
+		.map((m) => stripThinkingSuffix(normalizeCaModelId(m.id))));
+}
+
 /** Merge the server's own picker table into the catalogue (1.5.30 union
  * semantics): the server's ModelDetails OVERRIDE seed metadata/display
  * names where present; seeds the server list does not carry are KEPT (the
@@ -715,10 +721,11 @@ export function applyDiscovery(
 		logFailOpen(log, 'gemini.ca.discovery_empty_fail_open', SEEDS.length);
 		return SEEDS;
 	}
+	const media = mediaModelBases(discovered);
 	const byBase = new Map<string, CaDiscoveredModel[]>();
 	for (const model of discovered) {
 		const base = splitTierSuffix(normalizeCaModelId(model.id)).base;
-		if (!base || base.startsWith('chat_') || base.startsWith('tab_')) {
+		if (!base || media.has(base) || base.startsWith('chat_') || base.startsWith('tab_')) {
 			continue;
 		}
 		const list = byBase.get(base) ?? [];
@@ -734,7 +741,7 @@ export function applyDiscovery(
 		variants.find((variant) => !splitTierSuffix(normalizeCaModelId(variant.id)).suffix) ??
 		variants[0];
 	const known = new Set(SEEDS.map((seed) => normalizeCaModelId(seed.id)));
-	const kept: CaModelDefinition[] = SEEDS.map((seed) => {
+	const kept: CaModelDefinition[] = SEEDS.filter((seed) => !media.has(seed.id)).map((seed) => {
 		const variants = byBase.get(normalizeCaModelId(seed.id));
 		if (!variants) {
 			return seed;
@@ -750,6 +757,7 @@ export function applyDiscovery(
 			maxInputTokens: meta.maxTokens ?? spec.maxInputTokens,
 			maxOutputTokens: meta.maxOutputTokens ?? spec.maxOutputTokens,
 			...(meta.supportsImages !== undefined ? { imageInput: meta.supportsImages } : {}),
+			...(meta.supportsToolCalling !== undefined ? { toolCalling: meta.supportsToolCalling } : {}),
 		};
 	});
 	const extra: CaModelDefinition[] = [...byBase.entries()]
@@ -764,8 +772,8 @@ export function applyDiscovery(
 				name: `${display} (subscription)`,
 				family: base.startsWith('claude') ? ('anthropic' as const) : ('gemini' as const),
 				...thinkingSpec,
-				imageInput: meta.supportsImages ?? true,
-				toolCalling: true,
+				imageInput: meta.supportsImages ?? false,
+				toolCalling: meta.supportsToolCalling ?? false,
 				maxInputTokens: meta.maxTokens ?? spec.maxInputTokens,
 				maxOutputTokens: meta.maxOutputTokens ?? spec.maxOutputTokens,
 			};
@@ -791,7 +799,7 @@ export function intersectWithQuota(
 	const bases = new Set(
 		buckets
 			.map((bucket) => splitTierSuffix(normalizeCaModelId(bucket.modelId ?? '')).base)
-			.filter((base) => base && !base.startsWith('chat_') && !base.startsWith('tab_')),
+			.filter((base) => base && !base.startsWith('chat_') && !base.startsWith('tab_') && !isMediaGenerationModel(base)),
 	);
 	const kept = SEEDS.filter((seed) => bases.has(normalizeCaModelId(seed.id)));
 	// A bucket base the seeds do not know (a newly shipped model) still
@@ -809,8 +817,8 @@ export function intersectWithQuota(
 				name: `${prettifyBaseId(base)} (subscription)`,
 				family: base.startsWith('claude') ? ('anthropic' as const) : ('gemini' as const),
 				...thinkingSpec,
-				imageInput: true,
-				toolCalling: true,
+				imageInput: false,
+				toolCalling: false,
 				maxInputTokens: spec.maxInputTokens,
 				maxOutputTokens: spec.maxOutputTokens,
 			};

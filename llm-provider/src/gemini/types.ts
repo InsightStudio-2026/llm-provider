@@ -231,6 +231,11 @@ export interface GeminiListedModel {
 	inputTokenLimit?: number;
 	outputTokenLimit?: number;
 	supportedGenerationMethods?: string[];
+	outputModalities?: string[];
+	supportedOutputModalities?: string[];
+	supportsFunctionCalling?: boolean;
+	supportsImages?: boolean;
+	supportsThinking?: boolean;
 }
 
 export interface GeminiListModelsResponse {

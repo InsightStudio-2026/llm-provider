@@ -45,6 +45,7 @@ import {
 	type GeminiChatInformation,
 	type GeminiModelDefinition,
 } from './models';
+import { assertChatModel, isMediaGenerationModel, onlyMediaOutput } from './media_models';
 import { toGeminiFunctionDeclaration, type ToolJsonSchema } from './schema';
 import { ThoughtSignatureCache } from './signature_cache';
 import {
@@ -52,6 +53,7 @@ import {
 	type GeminiContent,
 	type GeminiFinishReason,
 	type GeminiGenerateContentRequest,
+	type GeminiListedModel,
 	type GeminiSafetySetting,
 	type GeminiTool,
 } from './types';
@@ -72,6 +74,7 @@ export class GeminiChatProvider implements vscode.LanguageModelChatProvider<Gemi
 	private readonly changeEmitter = new vscode.EventEmitter<void>();
 	readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
 	private liveModels: readonly GeminiModelDefinition[] | undefined;
+	private readonly mediaIds = new Set<string>();
 	private liveAt = 0;
 	private disposed = false;
 
@@ -170,15 +173,13 @@ export class GeminiChatProvider implements vscode.LanguageModelChatProvider<Gemi
 		try {
 			const client = new GeminiClient(normalizeBaseUrl(this.baseUrl()), apiKey);
 			const models = await client.listModels(AbortSignal.timeout(20_000));
-			this.liveModels = models.map((model) =>
-				definitionFromLiveModel(String(model.name ?? '').replace(/^models\//, ''), model.displayName, model.inputTokenLimit, model.outputTokenLimit),
-			);
+			this.liveModels = chatCapableDefinitions(models, this.mediaIds);
 			this.liveAt = Date.now();
 			this.changeEmitter.fire();
 			vscode.window.showInformationMessage(
-				t('gemini.connection.testOk', models.length, models
+				t('gemini.connection.testOk', this.liveModels.length, this.liveModels
 					.slice(0, 3)
-					.map((model) => model.displayName ?? model.name)
+					.map((model) => model.name)
 					.join(', ')),
 			);
 		} catch (error) {
@@ -198,9 +199,7 @@ export class GeminiChatProvider implements vscode.LanguageModelChatProvider<Gemi
 		try {
 			const client = new GeminiClient(normalizeBaseUrl(this.baseUrl()), apiKey);
 			const models = await client.listModels(AbortSignal.timeout(20_000));
-			this.liveModels = models.map((model) =>
-				definitionFromLiveModel(String(model.name ?? '').replace(/^models\//, ''), model.displayName, model.inputTokenLimit, model.outputTokenLimit),
-			);
+			this.liveModels = chatCapableDefinitions(models, this.mediaIds);
 			this.liveAt = Date.now();
 			this.changeEmitter.fire();
 		} catch (error) {
@@ -209,17 +208,18 @@ export class GeminiChatProvider implements vscode.LanguageModelChatProvider<Gemi
 	}
 
 	/** Picker list: official catalogue when reachable (curated metadata
-	 * overlaid on known ids, custom entries always kept), curated static
-	 * list as the offline fallback. */
+	 * overlaid on known ids, custom chat entries kept unless the id is a
+	 * dedicated media generator), curated static list as the offline
+	 * fallback. */
 	private definitions(): readonly GeminiModelDefinition[] {
-		if (!this.liveModels || this.liveModels.length === 0) {
+		if (!this.liveModels) {
 			return listModelDefinitions();
 		}
 		const curated = new Map(listModelDefinitions().map((model) => [model.id, model]));
 		const merged: GeminiModelDefinition[] = this.liveModels.map((live) => curated.get(live.id) ?? live);
 		const seen = new Set(merged.map((model) => model.id));
 		for (const entry of listCustomModelDefinitions()) {
-			if (!seen.has(entry.id)) {
+			if (!seen.has(entry.id) && !this.mediaIds.has(entry.id)) {
 				merged.push(entry);
 			}
 		}
@@ -258,6 +258,7 @@ export class GeminiChatProvider implements vscode.LanguageModelChatProvider<Gemi
 		if (this.disposed || token.isCancellationRequested) {
 			throw new vscode.CancellationError();
 		}
+		assertChatModel(model, this.mediaIds.has(model.id));
 		const apiKey = await this.context.secrets.get(SECRET_KEY);
 		if (!apiKey) {
 			throw new Error(t('gemini.auth.apiKeyRequiredDetail'));
@@ -415,7 +416,7 @@ export class GeminiChatProvider implements vscode.LanguageModelChatProvider<Gemi
 		kind: RequestKind,
 	): GeminiGenerateContentRequest {
 		const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
-		const functionTools = buildTools(options);
+		const functionTools = definition.toolCalling ? buildTools(options) : undefined;
 		const builtinTools = buildBuiltinTools(config, functionTools, this.log);
 		const tools = [...(functionTools ?? []), ...(builtinTools ?? [])];
 		const level = resolveThinkingLevel(definition, {
@@ -459,7 +460,9 @@ export class GeminiChatProvider implements vscode.LanguageModelChatProvider<Gemi
 			...(systemInstruction ? { systemInstruction } : {}),
 			...(tools.length > 0 ? { tools } : {}),
 		};
-		applyToolMode(request, options);
+		if (definition.toolCalling) {
+			applyToolMode(request, options);
+		}
 		applySafetySettings(request, config);
 		return request;
 	}
@@ -702,6 +705,21 @@ function applyToolMode(
 	}
 }
 
+/** The generateContent method alone does not imply text output. */
+function chatCapableDefinitions(models: readonly GeminiListedModel[], mediaIds: Set<string>): GeminiModelDefinition[] {
+	mediaIds.clear();
+	const definitions: GeminiModelDefinition[] = [];
+	for (const model of models) {
+		const id = String(model.name ?? '').replace(/^models\//, '');
+		if (isMediaGenerationModel(id, model.displayName) || onlyMediaOutput(model.outputModalities ?? model.supportedOutputModalities)) {
+			mediaIds.add(id);
+			continue;
+		}
+		definitions.push(definitionFromLiveModel(id, model.displayName, model.inputTokenLimit, model.outputTokenLimit, model));
+	}
+	return definitions;
+}
+
 function fallbackDefinition(id: string): GeminiModelDefinition {
 	// Unknown ids (e.g. a removed custom model still referenced by a session)
 	// get conservative defaults rather than failing the turn outright.
@@ -710,10 +728,10 @@ function fallbackDefinition(id: string): GeminiModelDefinition {
 		name: id,
 		family: 'gemini',
 		version: '',
-		thinking: true,
-		thinkingLevels: ['low', 'medium', 'high'],
-		imageInput: true,
-		toolCalling: true,
+		thinking: false,
+		thinkingLevels: [],
+		imageInput: false,
+		toolCalling: false,
 		maxInputTokens: 1_048_576,
 		maxOutputTokens: 65_536,
 	};

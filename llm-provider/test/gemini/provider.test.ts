@@ -370,4 +370,34 @@ describe('GeminiChatProvider live catalogue', () => {
 		// A model the official door no longer lists drops out of the picker.
 		expect(ids).not.toContain('gemini-2.5-pro');
 	});
+
+	it('excludes media from live, custom, offline, and connection lists without hiding vision chats', async () => {
+		__setConfigurationValue('llmProvider.gemini.customModels', [
+			{ id: 'my-proxy-model', name: 'Proxy Chat' },
+			{ id: 'imagen-4.0-generate-001', name: 'Imagen 4' },
+		]);
+		const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
+		const offline = new GeminiChatProvider(stubContext(), () => {});
+		expect((await offline.provideLanguageModelChatInformation({} as never, token)).some((m) => m.id.startsWith('imagen-'))).toBe(false);
+		const models = [
+			{ name: 'models/gemini-4-argon', displayName: 'Gemini 4 Argon' },
+			{ name: 'models/veo-3.0-generate-001', displayName: 'Veo 3' },
+			{ name: 'models/gemini-2.5-flash-image', displayName: 'Nano Banana' },
+			{ name: 'models/gemini-opaque', outputModalities: ['VIDEO'] },
+			{ name: 'models/gemini-new-chat', outputModalities: ['TEXT', 'IMAGE'], supportsImages: true },
+		].map((m) => ({ ...m, supportedGenerationMethods: ['generateContent'] }));
+		globalThis.fetch = vi.fn(async () => Response.json({ models }));
+		const info = vi.spyOn(vscode.window, 'showInformationMessage');
+		const provider = new GeminiChatProvider(stubContext('key'), () => {});
+		await provider.testConnection();
+		const message = String(info.mock.calls.at(-1)?.[0]);
+		expect(message).toContain('Gemini 4 Argon');
+		expect(message).not.toMatch(/Veo|Banana/);
+		await provider.refreshLiveCatalog();
+		const visible = await provider.provideLanguageModelChatInformation({} as never, token);
+		expect(visible.map((m) => m.id)).toEqual(['gemini-4-argon', 'gemini-new-chat', 'my-proxy-model']);
+		expect(visible[1].capabilities).toMatchObject({ imageInput: true, toolCalling: false });
+		await expect(provider.provideLanguageModelChatResponse({ id: 'gemini-opaque' } as never, [], {} as never, { report: vi.fn() }, token)).rejects.toThrow(/媒体|media/i);
+		expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+	});
 });

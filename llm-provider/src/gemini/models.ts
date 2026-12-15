@@ -12,6 +12,8 @@ import * as vscode from 'vscode';
 import { t } from '../shared/i18n';
 import { buildModelTooltip, type ModelBillingFacts } from '../model_description';
 import { CONFIG_SECTION } from './consts';
+import { isMediaGenerationModel } from './media_models';
+import type { GeminiListedModel } from './types';
 
 /** User-facing thinking levels. `auto` omits thinkingLevel and uses the model default. */
 export type GeminiThinkingLevel = 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
@@ -181,9 +183,11 @@ export function definitionFromLiveModel(
 	displayName?: string,
 	inputTokenLimit?: number,
 	outputTokenLimit?: number,
+	capabilities: GeminiListedModel = {},
 ): GeminiModelDefinition {
-	const media = /embedding|tts|image/.test(id);
-	const thinking = !media && /gemini-(2\.5|3|4)/.test(id);
+	const media = /embedding/.test(id) || isMediaGenerationModel(id, displayName);
+	const familiar = !media && /^gemini-(?:2\.5|3(?:\.\d+)?|4)-(?:pro|flash|carbon|argon|neon|hydrogen)(?:-|$)/.test(id);
+	const thinking = !media && (capabilities.supportsThinking ?? familiar);
 	const supportsMinimal = thinking && /flash/.test(id);
 	return {
 		id,
@@ -196,8 +200,8 @@ export function definitionFromLiveModel(
 				? ['minimal', 'low', 'medium', 'high']
 				: ['low', 'medium', 'high']
 			: [],
-		imageInput: !/embedding|tts/.test(id),
-		toolCalling: !media,
+		imageInput: !media && (capabilities.supportsImages ?? familiar),
+		toolCalling: !media && (capabilities.supportsFunctionCalling ?? familiar),
 		maxInputTokens: inputTokenLimit && inputTokenLimit > 0 ? inputTokenLimit : 1_048_576,
 		maxOutputTokens: outputTokenLimit && outputTokenLimit > 0 ? outputTokenLimit : 8_192,
 	};
@@ -422,7 +426,7 @@ function readCustomModels(): readonly GeminiModelDefinition[] {
 			continue;
 		}
 		const model = toCustomModel(entry as RawCustomModel);
-		if (model) {
+		if (model && !isMediaGenerationModel(model.id, model.name)) {
 			result.push(model);
 		}
 	}

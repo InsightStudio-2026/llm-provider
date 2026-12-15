@@ -61,6 +61,10 @@ Namespaced raw model IDs containing slashes now use an unambiguous public ID. Re
 
 ## Gemini models and thinking levels
 
+**1.5.107 — Multi-window catalogue and media models.** Windows using the same VS Code profile and subscription identity restore a local catalogue on first enumeration and check for updates every five seconds. Snapshots expire after one hour and contain picker metadata and quota model IDs, not tokens, prompts or remaining balances. Without a snapshot, the built-in list is used. Network polling remains off by default; select **Gemini** in the bottom usage menu to refresh. Reload all windows after active work finishes when upgrading.
+
+The subscription and API channels exclude recognized dedicated media generators (e.g. Nano Banana, Imagen and Veo) from chat. This is separate from image inputs on vision-capable chat models and from host-provided image generation tools. Direct media output through Agent Host BYOK is tracked in [microsoft/vscode#353552](https://github.com/microsoft/vscode/issues/353552).
+
 The Gemini backend converts VS Code chat messages and tool schemas into Gemini's own format (contents/parts, systemInstruction, Gemini Schema with flattened unions) and streams `streamGenerateContent` over SSE. Built-in entries cover `gemini-4-argon`, `gemini-3-pro-preview`, `gemini-3-flash-preview`, `gemini-2.5-pro` and `gemini-2.5-flash`; `llmProvider.gemini.customModels` appends entries with explicit budgets, thinking levels and image capability.
 
 Thinking resolves through picker model configuration, then request-level options, then the global `llmProvider.gemini.thinkingLevel` (`auto`/`low`/`medium`/`high`/`xhigh`). `auto` sends no thinking parameter so the model default applies; the rest map to the official LOW/MEDIUM/HIGH/XHIGH levels, honouring what each model supports (`xhigh` is the fourth tier and is available on `Gemini 4 Hydrogen`). Thoughts surface as ThinkingPart with the one-shot `💭 Thinking...` fallback on hosts without the proposed part.

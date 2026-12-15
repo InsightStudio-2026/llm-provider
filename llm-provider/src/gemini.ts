@@ -13,6 +13,7 @@ import { ActiveRequests, registerShutdown } from './runtime_lifecycle';
 import type { RuntimeModelProvider } from './unified_provider';
 import type { VisionProcessor } from './vision_plugin';
 import { GeminiChatProvider } from './gemini/provider';
+import { assertChatModel } from './gemini/media_models';
 import { ThoughtSignatureCache } from './gemini/signature_cache';
 import { CONFIG_SECTION, MODEL_ID_PREFIX, VISION_BACKEND } from './gemini/consts';
 import { findModelDefinition } from './gemini/models';
@@ -92,6 +93,7 @@ export class GeminiAdapter implements RuntimeModelProvider {
 		if (this.disposed || token.isCancellationRequested) {
 			throw new vscode.CancellationError();
 		}
+		assertChatModel(model);
 		if (this.vision && this.vision.mode(VISION_BACKEND, model.id) !== 'inherit') {
 			if (!(await this.provider.hasApiKey())) {
 				throw new Error(t('gemini.error.visionKeyMissing'));

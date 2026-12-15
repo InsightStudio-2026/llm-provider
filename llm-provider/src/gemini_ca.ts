@@ -108,6 +108,7 @@ export class GeminiCaAdapter implements RuntimeModelProvider {
 			throw new vscode.CancellationError();
 		}
 		const rawId = toInternalCaModelId(model.id);
+		this.provider.assertChatModel({ id: rawId, name: model.name });
 		if (this.vision && this.vision.mode(VISION_BACKEND_CA, rawId) !== 'inherit') {
 			if (!(await this.provider.hasSession())) {
 				throw new Error('Sign in to the Gemini subscription before using vision modes.');
