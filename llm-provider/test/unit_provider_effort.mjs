@@ -306,7 +306,7 @@ await check('Only terminal service_tier confirms speed, independently of token u
 	const b = createChatGptDescriptor({ log() {}, onSpeed: (_account, sample) => samples.push(sample) });
 	const fast = { ...astra, id: `${astra.id}-fast`, serviceTier: 'priority' };
 	try {
-		for (const [tier, expected] of [['priority', 'Fast'], ['fast', 'Fast'], ['default', 'Standard'], ['auto', 'unknown'], [undefined, 'unknown']]) {
+		for (const [tier, expected] of [['priority', 'Fast'], ['fast', 'Fast'], ['default', 'Standard'], ['flex', 'Flex'], ['auto', 'unknown'], [undefined, 'unknown']]) {
 			fixtureEvents = [
 				{ type: 'response.created', response: { service_tier: 'priority' } },
 				{ type: 'response.reasoning_summary_text.delta', delta: 'progress' },
@@ -315,12 +315,14 @@ await check('Only terminal service_tier confirms speed, independently of token u
 			];
 			await request(b, fast, 'main-agent', {});
 			assert.equal(samples.at(-1).reported, expected);
+			assert.equal(samples.at(-1).createdTier, 'priority');
+			assert.equal(samples.at(-1).routingMatched, true);
 			assert.equal(samples.at(-1).requested, 'Fast');
 			assert.equal(samples.at(-1).kinds, 3);
 			assert.equal(samples.at(-1).output, undefined);
 		}
 		await request(b, astra, 'chat-title', {});
-		assert.equal(samples.length, 5);
+		assert.equal(samples.length, 6);
 	} finally { fixtureEvents = undefined; b.dispose(); }
 });
 await check('account selection pins model, retry credentials, cache namespace and telemetry, and releases on failure', async () => {
@@ -569,7 +571,9 @@ await check('GPT retries a reset before output with the original body and routin
 	const options = { modelOptions: { _conversationId: 'retry-test' } };
 	try {
 		streamMode = 'drop-before';
-		await request(gpt, astra, 'main-agent', options);
+		let speed;
+		await request({ ...gpt, recordSpeed: (_, s) => { speed = s; } }, astra, 'main-agent', options);
+		assert.equal(speed.retried, true);
 		assert.deepEqual(sent[1].body, sent[0].body);
 		assert.equal(sent[1].headers['x-codex-turn-state'], 'same-turn');
 		streamMode = 'drop-after';
@@ -881,6 +885,82 @@ function mockRoutes(backend, respond, status = 101) {
 	});
 	return { routes, frames, connections };
 }
+const { cleanSpeed, speedMarkdown } = load('chatgpt_metrics');
+const { SpeedTrace } = load('chatgpt_speed_trace');
+await check('WS timing is response-scoped, independent of the receipt, and never shares identifiers or amounts', async () => {
+	const samples = [];
+	const b = createChatGptDescriptor({ log() {}, onSpeed: (_, sample) => samples.push(sample) });
+	const id = 'resp_private';
+	const path = { scope: 'response', num_engine_calls: 1, engine_iapi_total_ms: 2100.5, sampling_and_stream_total_ms: 1057 };
+	let frames;
+	const mock = mockRoutes(b, (_, emit) => {
+		emit({ type: 'response.created', response: { id, service_tier: 'auto' } });
+		for (const timing_metrics of frames) { emit({ type: 'responsesapi.websocket_timing', timing_metrics }); }
+		emit({ type: 'response.output_text.delta', delta: 'private text' });
+		emit({ type: 'response.completed', response: { id, service_tier: 'default', usage_metadata: { amount: 'private cost' },
+			usage: { input_tokens: 33, input_tokens_details: { cached_tokens: 0 }, output_tokens: 172, output_tokens_details: { reasoning_tokens: 7 } } } });
+	});
+	const frame = { response_id: id, critical_path: path };
+	try {
+		for (frames of [[frame], [], [frame, frame], [{ ...frame, response_id: 'resp_other' }],
+			...[{ scope: 'turn' }, { num_engine_calls: 2 }, { engine_iapi_total_ms: 100 }, { sampling_and_stream_total_ms: -1 }]
+				.map(change => [{ ...frame, critical_path: { ...path, ...change } }])]) {
+			await request({ ...b, routes: mock.routes, transport: 'websocket', prewarm: false },
+				{ ...astra, id: `${astra.id}-fast`, serviceTier: 'priority' }, 'main-agent', wsOptions, [], true);
+			const s = samples.at(-1);
+			assert.equal(s.reported, 'Standard');
+			assert.equal(s.hasUsageAmount, true);
+			assert.doesNotMatch(JSON.stringify(s), /private/);
+			if (samples.length === 1) {
+				assert.equal(s.engineFirstMs, 1043.5);
+				assert.match(speedMarkdown([s]), /引擎生成 162.7 tk\/s.*Standard 基线不足/);
+			} else {
+				assert.equal(s.timing, frames.length ? 'rejected' : 'missing');
+				assert.equal(s.generationMs, undefined);
+			}
+		}
+	} finally { mock.routes.dispose(); b.dispose(); }
+});
+await check('HTTP measures sustained body deltas only, subtracting reasoning and excluding tools, bursts and pauses', () => {
+	const realNow = Date.now;
+	const sample = { at: 123, model: 'gpt-test', effort: 'high', transport: 'HTTP', requested: 'Fast', reported: 'Standard',
+		elapsed: 3000, output: 200, kinds: 3, routingMatched: true, retried: false };
+	try {
+		for (const step of [40, 1, 0, 60]) {
+			const trace = new SpeedTrace(false);
+			let now = 1000;
+			Date.now = () => now;
+			for (let i = 0; i <= 40; i++) {
+				now += step === 60 && i === 20 ? 550 : step;
+				trace.observe('response.output_text.delta', { delta: 'x' });
+			}
+			const evidence = trace.finish({ usage: { output_tokens_details: { reasoning_tokens: 72 } } }, true);
+			const row = cleanSpeed({ ...sample, ...evidence, timing: 'matched', generationMs: 123, engineFirstMs: 10 });
+			assert.equal(row.generationMs, undefined);
+			if (step === 40) {
+				assert.match(speedMarkdown([row]), /正文到达估算 80.0 tk\/s/);
+				for (const change of [{ kinds: 7 }, { reasoning: undefined }, { complete: false }]) {
+					assert.doesNotMatch(speedMarkdown([{ ...row, ...change }]), /正文到达估算/);
+				}
+			} else { assert.equal(row.textMs, undefined); }
+		}
+	} finally { Date.now = realNow; }
+});
+await check('matched baselines exclude mismatched traffic; observed Fast rates never override a default receipt', () => {
+	const base = { at: 1, model: 'gpt-test', effort: 'xhigh', transport: 'WS 全量', requested: 'Standard', reported: 'Standard',
+		tierReceipt: 'default', complete: true, elapsed: 3000, output: 160, input: 1000, cached: 0, kinds: 1,
+		routingMatched: true, retried: false, timing: 'matched', engineFirstMs: 400, generationMs: 2000 };
+	const other = [{ effort: 'high' }, { input: 5000 }, { cached: 800 }, { output: 600 }, { kinds: 5 }, { retried: true },
+		{ routingMatched: false }, { transport: 'WS 增量' }, { reported: 'Fast' }, { complete: false }, { cached: undefined }];
+	const rows = other.map(change => cleanSpeed({ ...base, ...change }));
+	const fast = { ...base, requested: 'Fast', generationMs: 1000, at: 2 };
+	assert.match(speedMarkdown([...rows, base, base, fast]), /Standard 2 次 · Fast 1 次 · Standard 基线不足/);
+	const md = speedMarkdown([...rows, base, base, { ...base, generationMs: 400 }, fast, fast, fast]);
+	assert.match(md, /服务端回报 \*\*Standard\*\*（`default`）/);
+	assert.match(md, /Standard 基线 80.0 tk\/s · 本次为基线的 \*\*2.00×/);
+	assert.match(md, /Fast 请求中位数为基线的 \*\*2.00×/);
+	assert.match(md, /确认 Fast 0 · Standard 3/);
+});
 await check('shadow never dials; only verified append-only history qualifies for delta', async () => {
 	const stats = [];
 	const b = createChatGptDescriptor({ log() {}, onUsage: (_u, _a, _t, transfer) => stats.push(transfer) });

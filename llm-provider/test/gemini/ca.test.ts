@@ -2461,9 +2461,10 @@ describe('五合一共享状态栏与悬浮窗内厂商切换（1.5.57）', () =
 				await vi.waitFor(() => expect(tooltip()).toContain('2 次请求 · 输入 400 · 输出 2 · 缓存命中 240（60.0%）'));
 				await idle.sync();
 				expect(tooltip()).toContain('**工具续轮** 80.0%');
-				expect(tooltip()).toContain('服务端回报 **Standard**（`default`） · 未确认加速');
+				expect(tooltip()).toContain('服务端回报 **Standard**（`default`）');
+				expect(tooltip()).not.toContain('未确认加速');
 				expect(tooltip()).toContain('系统指令约 43,000 tokens（本地估算） · 上轮输入 − 本轮命中：3（连续 2 轮相同）');
-				expect(tooltip()).toContain('输出阶段（正文、工具） 1.00 s · 估算 80.0 tk/s');
+				expect(tooltip()).toContain('输出（正文、工具） · 正文测速不可用');
 				expect(tooltip()).toContain('Fast 请求 4 · 确认 Fast 2 · Standard 1 · 未确认 1');
 				expect(tooltip()).toContain('Standard 20.0 tk/s（1 次） · Fast 40.0 tk/s（2 次）');
 				expect(tooltip()).toContain('可增量续轮 1/1 · HTTP 请求体 5.0 KiB · 预计 WS 3.0 KiB');

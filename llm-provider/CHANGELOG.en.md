@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [1.5.110] - 2026-12-19
+
+- Separate the GPT Fast request and routing hint, terminal tier receipt, and observed speed. Use matched WebSocket engine timing or estimate sustained HTTP text arrival when eligible. Compare against a similar Standard baseline once enough samples are available; speed ratios do not change the reported tier or establish billing.
+
 ## [1.5.109] - 2026-12-15
 
 - Classify upstream ChatGPT / Responses cybersecurity (Daybreak) and content-safety policy refusals (SSE/WS `error`, `response.failed`, zero-output `response.incomplete(content_filter)`, and non-401 HTTP blocks) into actionable `Blocked` errors with debounced guidance instead of generic mid-stream failures.

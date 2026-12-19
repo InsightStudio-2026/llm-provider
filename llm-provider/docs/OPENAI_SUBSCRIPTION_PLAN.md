@@ -236,7 +236,12 @@ HEAD 探测，同宿主并发共享进行中的探测；每次等待最多 90 �
 - 只在同一用户回合内续传。内存中用完整历史摘要、工具 ID 与真实响应 ID 校验，拒绝宿主合成 ID、未完成回复、缺失工具结果和参数改写。账号、登录凭据、模型、模式或连接变更不沿用旧链。最多 16 个会话槽，闲置 10 分钟释放，连接满 55 分钟不再复用。
 - 预发送失败、尺寸超限或上游明确拒绝旧响应 ID 时可用 HTTP 完整重建。无协商上限时限 8 MiB，有上限时本地另限 32 MiB。生成帧发送后遇到状态不明的断线不自动重放。取消时如已有上游 ID 则尽力发 `response.interrupt` 再关闭连接，不保证服务端确认。
 
-**速度回执（1.5.100）**：HTTP 与 WS 共用终态解析，仅以 `response.completed` / `response.incomplete` 的 `response.service_tier` 为准。`priority` / `fast` 计 Fast，`default` / `standard` 计 Standard，其余为未确认。没有用量也保留回执，不计作零缓存命中。共享窗口的速度快照仅保存模型标识、档位、时间、传输类别、输出类型标记和输出数量。输出阶段不足 100 ms 或用量未知时不计算阶段速度。`gpt.speed` 可查单次记录。
+#### 速度回执与实测
+
+- `gpt.speed` 和同账号 30 分钟快照区分请求、路由头匹配、创建帧与终态档位。只有 `response.completed` / `response.incomplete` 的 `response.service_tier` 决定回报：`priority` / `fast` 为 Fast，`default` / `standard` 为 Standard，`flex` 为 Flex，其余未明确。没有用量也保留回执。计费元数据只记 `usage_metadata.amount` 是否有字符串值，不记录金额、响应 ID、原始帧、头或正文。
+- WS 仅接受同一次尝试内唯一 `response.created`、唯一 `responsesapi.websocket_timing` 与完整终态 ID 一致的 `timing_metrics.critical_path`。要求 `scope=response`、`num_engine_calls=1`、有限且 `0 ≤ sampling_and_stream_total_ms ≤ engine_iapi_total_ms`。两者之差为引擎首 Token 时间；生成至少 100 ms 才计算总输出吞吐。参见 [Codex 引擎计时](https://github.com/openai/codex/blob/07dbaa63b2fbff7a0e8540b8ac07541613435d9f/codex-rs/codex-api/src/engine_timing.rs)。
+- HTTP 只估算正文到达速率：完整、无工具、推理量明确，至少 64 个非推理输出 Token；首末正文增量相距至少 1 秒，至少 32 个非空增量、8 个不同毫秒时间点，间隔不超过 500 ms。集中交付和推理摘要不能作为引擎耗时。
+- 相对最近样本，限同模型、推理档、实际传输（HTTP、WS 全量、WS 增量分开）、输出类型组合；输入和测速用 Token 量各相差不超过两倍，缓存命中比例差不超过 20 个百分点。排除重试、路由不匹配、Flex、未知缓存及不足 64 个测速 Token。Standard 基线取至少 3 次请求和回报均为 Standard 的中位数；Fast 组按请求分组（含回报 Standard），满 3 次才算组间倍率。倍率是观察值，不能确认计费或解释调度原因。全程中位数仅按模型、推理档、传输和请求分组，包含等待。
 
 ### 2.8 宿主机制（fork 侧一手核实）
 

@@ -102,6 +102,7 @@ function compress(json: string): Promise<Uint8Array | undefined> {
 export class GptHttpRequest {
 	private attempt = 0;
 	uploaded = 0;
+	get retried() { return this.attempt > 1; }
 	reserveAttempt() { this.attempt++; }
 	private encoded?: Uint8Array;
 	private readonly bytes: number;

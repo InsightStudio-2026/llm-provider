@@ -22,7 +22,8 @@ import {
 } from "./backend";
 import type { BackendDescriptor, HeadersRequestContext } from "./backend";
 import type { GptProgress } from './chatgpt_progress';
-import { kindBits, reportedTier, tierReceipt, type SpeedSample, type Tier } from './chatgpt_metrics';
+import { cleanSpeed, kindBits, reportedTier, tierReceipt, type SpeedEvidence, type Tier } from './chatgpt_metrics';
+import { SpeedTrace } from './chatgpt_speed_trace';
 import { CODEX_RESPONSES, GptHttpRequest, quotaFailure } from './chatgpt_http';
 import type { Route } from './chatgpt_routes';
 import { wellFormedJsonStringify } from "./well_formed";
@@ -232,6 +233,7 @@ class StreamContext {
 	/** Epoch ms of the first streamed delta (any kind); logs once. */
 	firstDeltaAt = 0;
 	deltaKinds = 0;
+	speedEvidence?: SpeedEvidence;
 	reportedTier: Tier = 'unknown';
 	tierReceipt?: string;
 	terminalAt = 0;
@@ -2005,7 +2007,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 					}
 				}
 				return protocol === 'responses'
-					? this.processResponsesStream(ctx, response.body, captureProgress, token, streamIdleTimeoutMs)
+					? this.processResponsesStream(ctx, response.body, captureProgress, token, streamIdleTimeoutMs, route?.isSocket)
 					: this.processStreamingResponse(ctx, response.body, captureProgress, token, streamIdleTimeoutMs);
 			};
 			let usage: DSUsage | undefined;
@@ -2035,20 +2037,27 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 			if (isRealTurn && ctx.terminalAt) {
 				const firstItem = Array.isArray(finalBody.input) ? finalBody.input[0] : undefined;
 				const system = firstItem?.role === 'developer' ? firstItem.content?.[0]?.text : undefined;
-				const sample: SpeedSample = {
+				const fast = finalBody.service_tier === 'priority';
+				const expectedHint = `model=${variant.apiModel}${fast ? ';tier=priority' : ''}`;
+				const sample = cleanSpeed({
+					...ctx.speedEvidence,
+					routingMatched: variant.serviceTier === finalBody.service_tier && currentHeaders['x-codex-routing-hint'] === expectedHint,
+					retried: reassigned || requestAuth !== auth || !!http?.retried,
 					tierReceipt: ctx.tierReceipt,
 					systemEstimate: typeof system === 'string' ? this.estimateText(system) : undefined,
 					...transfer?.gap,
 					at: ctx.terminalAt, model: variant.apiModel,
 					effort: variant.persistent ? 'persistent' : resolvedEffort ?? 'auto',
-					requested: finalBody.service_tier === 'priority' ? 'Fast' : 'Standard',
+					requested: fast ? 'Fast' : 'Standard',
 					reported: ctx.reportedTier, elapsed: Math.max(0, ctx.terminalAt - ctx.startedAt),
 					first: ctx.firstDeltaAt ? Math.max(0, Math.min(ctx.firstDeltaAt, ctx.terminalAt) - ctx.startedAt) : undefined,
 					output: usage?.completion_tokens, kinds: ctx.deltaKinds,
 					transport: transfer?.route === 'delta' ? 'WS 增量' : transfer?.route === 'full' ? 'WS 全量' : 'HTTP',
-				};
-				this.log('gpt.speed', sample);
-				this.backend.recordSpeed?.(requestAuth.statsKey ?? requestAuth.accountId ?? '', sample);
+				});
+				if (sample) {
+					this.log('gpt.speed', sample);
+					this.backend.recordSpeed?.(requestAuth.statsKey ?? requestAuth.accountId ?? '', sample);
+				}
 			}
 			if (!usage && isRealTurn) { this.backend.recordEstimatedUsage?.(variant, auth, inputTokenCount, ctx.emittedText, ctx.reasoning); }
 			if (usage) {
@@ -2429,7 +2438,9 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
 		token: vscode.CancellationToken,
 		idleTimeoutMs?: number,
+		socket = false,
 	): Promise<DSUsage | undefined> {
+		const speed = ctx.isRealTurn && this.backend.vendor === 'insight-codex' ? new SpeedTrace(socket) : undefined;
 		let currentEvent: string | undefined;
 		let lastUsage: DSUsage | undefined;
 		// Accumulator for `response.function_call_arguments.delta` fragments,
@@ -2531,6 +2542,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 
 					if (this.backend.noteResponsesEvent?.(evt, ctx.requestHeaders, ctx.progress)) { continue; }
 					const type = (evt.type as string) ?? (evt.event as string) ?? currentEvent;
+					if (type) { speed?.observe(type, evt); }
 					switch (type) {
 						case "response.reasoning_text.delta": {
 							const delta = evt.delta;
@@ -2636,6 +2648,7 @@ export class DeepSeekV4ChatModelProvider implements LanguageModelChatProvider {
 							const response = evt.response as Record<string, unknown> | undefined;
 							if (gpt) {
 								ctx.terminalAt = Date.now();
+								ctx.speedEvidence = speed?.finish(response, type === 'response.completed');
 								ctx.tierReceipt = tierReceipt(response?.service_tier);
 								ctx.reportedTier = reportedTier(ctx.tierReceipt);
 							}
